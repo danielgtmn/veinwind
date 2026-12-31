@@ -1,0 +1,174 @@
+/// `@utility tab-* { tab-size: --value(integer); }`
+namespace veinwind
+
+struct Found { nodes: Vec<Value>, ratio: bool }
+
+struct Usage { value: bool = false, value_ok: bool = false, modifier: bool = false, modifier_ok: bool = false, ratio: bool = false }
+
+/// Brings theme keys such as `--tab-size` into the form `--tab-size-*`.
+pub fn normalize_values(mut nodes: Vec<Node>) {
+    for i in 0..nodes.len() {
+        if nodes[i].kind == .Decl && (nodes[i].text.contains("--value(") || nodes[i].text.contains("--modifier(")) {
+            let ast = parse_value(nodes[i].text)
+            normalize_calls(mut ast)
+            nodes[i].text = show_value(ast)
+        }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        normalize_values(mut kids)
+        nodes[i].nodes = kids
+    }
+}
+
+priv fn normalize_calls(mut ast: Vec<Value>) {
+    for i in 0..ast.len() {
+        if ast[i].kind != .Fun { continue }
+        let kids = std.mem.take(mut ast[i].nodes)
+        if ast[i].text == "--value" || ast[i].text == "--modifier" {
+            let args: Vec<str> = []
+            for raw in segment(show_value(kids), ',') {
+                let a = std.text.trim(raw)
+                if !a.starts_with("--default(") {
+                    a = a.replace("\\*", "*").replace(" --", "-*--").replace(" ", "").replace("-*-*", "-*")
+                    if a.starts_with("--") && !has_byte(a, '(') && !a.contains("-*") { a.push("-*") }
+                }
+                args.push(a)
+            }
+            kids = parse_value(std.text.join(args, ","))
+        } else {
+            normalize_calls(mut kids)
+        }
+        ast[i].nodes = kids
+    }
+}
+
+/// The declarations for one use of such a utility, nothing when the value doesn't fit.
+pub fn Design.from_values(d: Design, body: Vec<Node>, c: Candidate) -> Option<Vec<Node>> {
+    let u = Usage {}
+    let nodes = d.fill_values(body, c, mut u)
+    if !u.value || !u.value_ok { return .None }
+    let has_modifier = c.modifier.is_some()
+    if u.modifier && !u.modifier_ok && has_modifier { return .None }
+    if u.ratio && u.modifier_ok { return .None }
+    if has_modifier && !u.ratio && !u.modifier_ok { return .None }
+    .Some(unmark(nodes, u.ratio))
+}
+
+/// A `\0` in front of a property marks a plain value. Those go when another declaration took a ratio.
+priv fn unmark(nodes: Vec<Node>, drop: bool) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in nodes {
+        let copy = n.clone()
+        if n.name.starts_with("\0") {
+            if drop { continue }
+            copy.name = cut(n.name, 1, n.name.len())
+        }
+        copy.nodes = unmark(n.nodes, drop)
+        out.push(move copy)
+    }
+    out
+}
+
+priv fn Design.fill_values(d: Design, nodes: Vec<Node>, c: Candidate, mut u: Usage) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in nodes {
+        let copy = n.clone()
+        if n.kind == .Decl {
+            if n.text.contains("--value(") || n.text.contains("--modifier(") {
+                let plain = false
+                let .Some(ast) = d.fill_calls(parse_value(n.text), c, mut u, mut plain) else { continue }
+                copy.text = show_value(ast)
+                if plain { copy.name = "\0${n.name}" }
+            }
+        } else {
+            copy.nodes = d.fill_values(n.nodes, c, mut u)
+        }
+        out.push(move copy)
+    }
+    out
+}
+
+priv fn Design.fill_calls(d: Design, ast: Vec<Value>, c: Candidate, mut u: Usage, mut plain: bool) -> Option<Vec<Value>> {
+    let out: Vec<Value> = []
+    for n in ast {
+        if n.kind != .Fun {
+            out.push(n.clone())
+            continue
+        }
+        if n.text == "--value" {
+            u.value = true
+            let .Some(f) = d.pick(n.nodes, c.arg) else { return .None }
+            u.value_ok = true
+            if f.ratio { u.ratio = true } else { plain = true }
+            out.append_cloned(f.nodes)
+        } else if n.text == "--modifier" {
+            u.modifier = true
+            let arg: Option<Arg> = if c.modifier is .Some(m) { .Some(Arg { arbitrary: m.arbitrary, text: m.text.clone() }) } else { .None }
+            let .Some(f) = d.pick(n.nodes, arg) else { return .None }
+            u.modifier_ok = true
+            out.append_cloned(f.nodes)
+        } else {
+            let .Some(kids) = d.fill_calls(n.nodes, c, mut u, mut plain) else { return .None }
+            out.push(Value { kind: .Fun, text: n.text.clone(), nodes: kids })
+        }
+    }
+    .Some(out)
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        if !is_digit(s.byte(i)) { return false }
+    }
+    !s.is_empty()
+}
+
+/// The first argument of `--value(…)` that accepts the value.
+priv fn Design.pick(d: Design, args: Vec<Value>, value: Option<Arg>) -> Option<Found> {
+    let .Some(v) = value else {
+        for a in args {
+            if a.kind == .Fun && a.text == "--default" { return .Some(Found { nodes: a.nodes.clone(), ratio: false }) }
+        }
+        return .None
+    }
+    for a in args {
+        if a.kind != .Word { continue }
+        let t = a.text.clone()
+        if v.arbitrary {
+            if !t.starts_with("[") || !t.ends_with("]") { continue }
+            let kind = cut(t, 1, t.len() - 1)
+            let ok = kind == "*" || (if v.hint.is_empty() { !guess_type(v.text, kind).is_empty() } else { v.hint == kind })
+            if ok { return .Some(Found { nodes: parse_value(v.text), ratio: false }) }
+            continue
+        }
+        if t.starts_with("'") || t.starts_with("\"") {
+            if t.len() > 2 && cut(t, 1, t.len() - 1) == v.text { return .Some(Found { nodes: parse_value(v.text), ratio: false }) }
+            continue
+        }
+        if t.starts_with("--") {
+            let got: Option<str> = .None
+            if t.ends_with("-*") {
+                got = d.theme.resolve(.Some(v.text.clone()), cut(t, 0, t.len() - 2))
+            } else {
+                let parts = t.split("-*")
+                if parts.len() < 2 { continue }
+                got = d.theme.nested(v.text, parts[0], parts[parts.len() - 1])
+            }
+            if got is .Some(x) { return .Some(Found { nodes: parse_value(x), ratio: false }) }
+            continue
+        }
+        let ok = match t {
+            "integer" => is_int(v.text),
+            "number" => is_quarter(v.text),
+            "percentage" => v.text.ends_with("%") && is_int(cut(v.text, 0, v.text.len() - 1)),
+            "ratio" => {
+                let p = v.fraction.split("/")
+                if p.len() == 2 && all_digits(p[0]) && all_digits(p[1]) {
+                    return .Some(Found { nodes: parse_value("${p[0]} / ${p[1]}"), ratio: true })
+                }
+                false
+            }
+            _ => false,
+        }
+        if ok { return .Some(Found { nodes: parse_value(v.text), ratio: false }) }
+    }
+    .None
+}

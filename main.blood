@@ -6,17 +6,19 @@ veinwind: Tailwind CSS as one native binary, written in Blood
 
 usage: veinwind [-i input.css] [-o output.css] [options] [PATH...]
 
-  -i, --input FILE    stylesheet to start from (default: @import "tailwindcss")
+  -i, --input FILE    stylesheet to start from, - for standard input (default: @import "tailwindcss")
   -o, --output FILE   where to write (default: standard output)
   -m, --minify        leave out whitespace
   -w, --watch         build again when a file changes
+      --cwd DIR       folder to work in (default: the current one)
+      --silent        only print errors
   -h, --help          show this help
 
 PATH is a file or folder to search for class names. Without one, veinwind searches the
 current folder and whatever the stylesheet names with @source.
 """
 
-struct Options { input: str = "", output: str = "", minify: bool = false, watch: bool = false, paths: Vec<str> = [] }
+struct Options { input: str = "", output: str = "", minify: bool = false, watch: bool = false, silent: bool = false, list: bool = false, as_file: str = "", cwd: str = "", paths: Vec<str> = [] }
 
 struct Input { path: str, size: u64, changed: i64 }
 
@@ -77,6 +79,22 @@ priv fn parse_args(args: Vec<str>) -> Options fails { BadCss } {
         match a {
             "-m" | "--minify" => o.minify = true,
             "-w" | "--watch" => o.watch = true,
+            "--silent" => o.silent = true,
+            // for the plugins in npm/: print every file read, and take standard input as if it were FILE
+            "--list-files" => o.list = true,
+            "--stdin-path" => {
+                if i >= args.len() { fail BadCss { why: "--stdin-path needs a file name" } }
+                o.as_file = args[i].clone()
+                o.input = "-"
+                i += 1
+            }
+            // for scripts written for the original: polling is the only mode, and there's nothing to optimize
+            "--poll" | "--optimize" => {}
+            "--cwd" => {
+                if i >= args.len() { fail BadCss { why: "--cwd needs a folder" } }
+                o.cwd = args[i].clone()
+                i += 1
+            }
             "-i" | "--input" | "-o" | "--output" => {
                 if i >= args.len() { fail BadCss { why: "$a needs a file name" } }
                 if a == "-i" || a == "--input" { o.input = args[i].clone() } else { o.output = args[i].clone() }
@@ -88,20 +106,35 @@ priv fn parse_args(args: Vec<str>) -> Options fails { BadCss } {
             }
         }
     }
+    if o.output == "-" { o.output = "" }
+    if !o.cwd.is_empty() {
+        if !o.input.is_empty() && o.input != "-" { o.input = std.path.join(o.cwd, o.input) }
+        if !o.output.is_empty() { o.output = std.path.join(o.cwd, o.output) }
+        for i in 0..o.paths.len() { o.paths[i] = std.path.join(o.cwd, o.paths[i]) }
+    }
     o
 }
 
-struct Run { css: str, inputs: Vec<Input> }
+priv fn Options.root(o: Options) -> str { if o.cwd.is_empty() { "." } else { o.cwd.clone() } }
+
+/// The folder relative paths in the stylesheet start from.
+priv fn Options.base(o: Options) -> str {
+    if !o.as_file.is_empty() { return std.path.parent(o.as_file) ?? "." }
+    if o.input.is_empty() || o.input == "-" { return o.root() }
+    std.path.parent(o.input) ?? "."
+}
+
+struct Run { css: str, inputs: Vec<Input>, imported: Vec<str> }
 
 priv fn sources(o: Options, s: Sheet) -> Vec<Input> needs { std.sys.Fs } {
     let files: Vec<Input> = []
     if o.paths.len() > 0 {
         for p in o.paths { find_files(p, [], true, mut files) }
     } else if s.scan_base {
-        let root = if o.input.is_empty() { "." } else { s.base.clone() }
+        let root = if s.base == o.base() { o.root() } else { s.base.clone() }
         find_files(root, [], false, mut files)
     }
-    let base = if o.input.is_empty() { "." } else { std.path.parent(o.input) ?? "." }
+    let base = o.base()
     for src in s.sources {
         // a pattern such as ./src/**/*.html searches the folder in front of the first wildcard
         let star = src.path.find("*") ?? src.path.len()
@@ -127,11 +160,15 @@ priv fn sources(o: Options, s: Sheet) -> Vec<Input> needs { std.sys.Fs } {
     files
 }
 
-priv fn build(o: Options) -> Run needs { std.sys.Fs } fails { BadCss, std.sys.IoError } {
-    let css = if o.input.is_empty() { "@import \"tailwindcss\";" } else {
+priv fn build(o: Options) -> Run needs { std.sys.Fs, std.sys.Stdio } fails { BadCss, std.sys.IoError } {
+    let css = if o.input.is_empty() {
+        "@import \"tailwindcss\";"
+    } else if o.input == "-" {
+        std.text.from_utf8_lossy(std.sys.Stdio.read_all_bytes(67_108_864)?.view_of())
+    } else {
         std.sys.Fs.read_text(o.input) catch { std.Malformed { .. } => fail BadCss { why: "${o.input} is not UTF-8 text" }, _ => fail BadCss { why: "can't read ${o.input}" } }
     }
-    let base = if o.input.is_empty() { "." } else { std.path.parent(o.input) ?? "." }
+    let base = o.base()
     let s = read_sheet(css, base)?
     let found: std.OrderedMap<str, bool> = std.OrderedMap.new()
     for c in s.inline { found.insert(c.clone(), true) }
@@ -142,7 +179,7 @@ priv fn build(o: Options) -> Run needs { std.sys.Fs } fails { BadCss, std.sys.Io
         let data = std.sys.Fs.read(f.path) catch { _ => continue }
         scan(data, extension(f.path), mut found)
     }
-    Run { css: print_css(s.build(found.keys()), o.minify), inputs }
+    Run { css: print_css(s.build(found.keys()), o.minify), inputs, imported: s.imported.clone() }
 }
 
 priv fn write(o: Options, css: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -165,6 +202,11 @@ priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock
         std.sys.Stdio.eprintln("veinwind: can't write ${o.output}")
         return false
     } }
+    if o.list {
+        for f in r.imported { std.sys.Stdio.eprintln("file $f") }
+        for f in r.inputs { std.sys.Stdio.eprintln("file ${f.path}") }
+    }
+    if o.silent { return true }
     std.sys.Stdio.eprintln("Done in ${(std.sys.Clock.now() - start) / 1_000_000}ms, searched ${r.inputs.len()} files")
     true
 }
@@ -188,7 +230,7 @@ priv fn watch(o: Options) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
 priv fn fingerprint(o: Options) -> str needs { std.sys.Fs } {
     let out = ""
     let files: Vec<Input> = []
-    let folder = if o.input.is_empty() { "." } else { std.path.parent(o.input) ?? "." }
+    let folder = o.base()
     find_files(folder, [], true, mut files)
     for p in o.paths { find_files(p, [], true, mut files) }
     if !o.input.is_empty() {
@@ -198,6 +240,7 @@ priv fn fingerprint(o: Options) -> str needs { std.sys.Fs } {
         let s: Option<Sheet> = try read_sheet(css, folder)
         if s is .Some(sheet) {
             for f in sources(o, sheet) { files.push(f.clone()) }
+            for f in sheet.imported { find_files(f, [], true, mut files) }
         }
     }
     let result = std.path.normalize(o.output)
@@ -218,8 +261,8 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("veinwind: $why")
             return 2
         } }
-        if o.watch && o.output.is_empty() {
-            std.sys.Stdio.eprintln("veinwind: --watch needs an output file, add -o FILE")
+        if o.watch && (o.output.is_empty() || o.input == "-") {
+            std.sys.Stdio.eprintln("veinwind: --watch needs an input that is a file and an output file, add -o FILE")
             return 2
         }
         let ok = if o.watch { watch(o) } else { run(o) }

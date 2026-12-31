@@ -313,8 +313,9 @@ pub fn Design.base(d: Design, c: Candidate) -> Vec<Vec<Node>> {
         return out
     }
     let row = d.row(c.root)
-    if row.is_empty() { return out }
+    if row.is_empty() { row = [""] }
     let got = match row[0] {
+        "" => Option<Vec<Node>>.None,
         "F" | "N" => d.from_row(row, c),
         "C" => d.color_row(row, c),
         "D" => d.color_or_size(row, c),
@@ -322,6 +323,9 @@ pub fn Design.base(d: Design, c: Candidate) -> Vec<Vec<Node>> {
         _ => d.special(c),
     }
     if got is .Some(nodes) { out.push(nodes) }
+    if d.custom_values.lookup(c.root) is .Some(body) {
+        if d.from_values(body, c) is .Some(nodes) { out.push(nodes) }
+    }
     out
 }
 

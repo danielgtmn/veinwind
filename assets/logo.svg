@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="veinwind">
+  <defs>
+    <linearGradient id="g" x1="70" y1="40" x2="215" y2="215" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ef5a5f"/>
+      <stop offset=".55" stop-color="#c22340"/>
+      <stop offset="1" stop-color="#6f0f25"/>
+    </linearGradient>
+    <mask id="veins" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <path fill="#fff" d="M0 0h256v256H0z"/>
+      <g fill="none" stroke="#000" stroke-width="9" stroke-linecap="round">
+        <path d="M70 196C104 156 146 114 204 58"/>
+        <path d="M112 151C106 130 108 110 120 90"/>
+        <path d="M148 116C145 99 149 83 160 68"/>
+        <path d="M106 158C128 167 150 166 170 155"/>
+        <path d="M143 121C163 128 182 125 200 114"/>
+      </g>
+    </mask>
+  </defs>
+  <path mask="url(#veins)" fill="url(#g)" d="M232 26C234 100 226 154 194 186C162 218 112 218 82 188C52 158 54 112 84 82C116 50 162 30 232 26Z"/>
+  <g fill="none" stroke="#c22340" stroke-width="11" stroke-linecap="round">
+    <path d="M66 201C54 215 40 225 24 230"/>
+    <path d="M16 132h22" opacity=".55"/>
+    <path d="M10 162h34" opacity=".8"/>
+    <path d="M18 192h30" opacity=".55"/>
+  </g>
+</svg>

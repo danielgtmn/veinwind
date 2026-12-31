@@ -1,0 +1,11 @@
+@import "tailwindcss";
+@theme { --tab-size-github: 8; --leading-fluid: 1.3; --text-big: 3rem; --text-big--line-height: 1.1; }
+@utility tab-* { tab-size: --value(--tab-size, integer, [integer]); }
+@utility box-* { width: --value(ratio); width: --value(integer); height: calc(--value(number, [length]) * 1px); }
+@utility ar-* { aspect-ratio: --value(ratio, [ratio]); width: --value(number)px; }
+@utility type-* { font-size: --value(--text-*, [length]); line-height: --value(--text-*--line-height); line-height: --modifier(--leading-*, [length], [*], integer); }
+@utility gappy-* { gap: --spacing(--value(number)); &:hover { gap: --value('none', 'some'); } margin: --value([percentage], percentage); }
+@utility dflt-* { opacity: --value(integer, --default(5)); --x: --modifier(number, --default(1)); }
+@utility col-* { color: --value(--color-*); color: --alpha(--value(--color-*) / calc(--modifier(integer) * 1%)); @apply p-4; }
+@utility -neg-* { margin: calc(--value(integer) * -1px); }
+@utility tab-9 { tab-size: 99; }

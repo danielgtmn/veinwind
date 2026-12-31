@@ -1309,6 +1309,758 @@ any-pointer-coarse	s	80	1	0	@media (any-pointer: coarse)^@slot^||
 any-pointer-fine	s	81	1	0	@media (any-pointer: fine)^@slot^||
 noscript	s	82	1	0	@media (scripting: none)^@slot^||"###
 pub const PROPERTY_ORDER: str = r###"container-type pointer-events visibility position inset inset-inline inset-block inset-inline-start inset-inline-end inset-block-start inset-block-end top right bottom left isolation z-index order grid-column grid-column-start grid-column-end grid-row grid-row-start grid-row-end float clear --tw-container-component margin margin-inline margin-block margin-inline-start margin-inline-end margin-block-start margin-block-end margin-top margin-right margin-bottom margin-left box-sizing display field-sizing aspect-ratio height max-height min-height width max-width min-width flex flex-shrink flex-grow flex-basis table-layout caption-side border-collapse border-spacing transform-origin translate --tw-translate-x --tw-translate-y --tw-translate-z scale --tw-scale-x --tw-scale-y --tw-scale-z rotate --tw-rotate-x --tw-rotate-y --tw-rotate-z --tw-skew-x --tw-skew-y transform zoom animation cursor touch-action --tw-pan-x --tw-pan-y --tw-pinch-zoom resize scroll-snap-type --tw-scroll-snap-strictness scroll-snap-align scroll-snap-stop scroll-margin scroll-margin-inline scroll-margin-block scroll-margin-inline-start scroll-margin-inline-end scroll-margin-block-start scroll-margin-block-end scroll-margin-top scroll-margin-right scroll-margin-bottom scroll-margin-left scroll-padding scroll-padding-inline scroll-padding-block scroll-padding-inline-start scroll-padding-inline-end scroll-padding-block-start scroll-padding-block-end scroll-padding-top scroll-padding-right scroll-padding-bottom scroll-padding-left scrollbar-width scrollbar-color scrollbar-gutter list-style-position list-style-type list-style-image appearance columns break-before break-inside break-after grid-auto-columns grid-auto-flow grid-auto-rows grid-template-columns grid-template-rows flex-direction flex-wrap place-content place-items align-content align-items justify-content justify-items gap column-gap row-gap --tw-space-x-reverse --tw-space-y-reverse divide-x-width divide-y-width --tw-divide-y-reverse divide-style divide-color place-self align-self justify-self overflow overflow-x overflow-y overscroll-behavior overscroll-behavior-x overscroll-behavior-y scroll-behavior border-radius border-start-radius border-end-radius border-top-radius border-right-radius border-bottom-radius border-left-radius border-start-start-radius border-start-end-radius border-end-end-radius border-end-start-radius border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius border-width border-inline-width border-block-width border-inline-start-width border-inline-end-width border-block-start-width border-block-end-width border-top-width border-right-width border-bottom-width border-left-width border-style border-inline-style border-block-style border-inline-start-style border-inline-end-style border-block-start-style border-block-end-style border-top-style border-right-style border-bottom-style border-left-style border-color border-inline-color border-block-color border-inline-start-color border-inline-end-color border-block-start-color border-block-end-color border-top-color border-right-color border-bottom-color border-left-color background-color background-image --tw-gradient-position --tw-gradient-stops --tw-gradient-via-stops --tw-gradient-from --tw-gradient-from-position --tw-gradient-via --tw-gradient-via-position --tw-gradient-to --tw-gradient-to-position mask-image --tw-mask-top --tw-mask-top-from-color --tw-mask-top-from-position --tw-mask-top-to-color --tw-mask-top-to-position --tw-mask-right --tw-mask-right-from-color --tw-mask-right-from-position --tw-mask-right-to-color --tw-mask-right-to-position --tw-mask-bottom --tw-mask-bottom-from-color --tw-mask-bottom-from-position --tw-mask-bottom-to-color --tw-mask-bottom-to-position --tw-mask-left --tw-mask-left-from-color --tw-mask-left-from-position --tw-mask-left-to-color --tw-mask-left-to-position --tw-mask-linear --tw-mask-linear-position --tw-mask-linear-from-color --tw-mask-linear-from-position --tw-mask-linear-to-color --tw-mask-linear-to-position --tw-mask-radial --tw-mask-radial-shape --tw-mask-radial-size --tw-mask-radial-position --tw-mask-radial-from-color --tw-mask-radial-from-position --tw-mask-radial-to-color --tw-mask-radial-to-position --tw-mask-conic --tw-mask-conic-position --tw-mask-conic-from-color --tw-mask-conic-from-position --tw-mask-conic-to-color --tw-mask-conic-to-position box-decoration-break background-size background-attachment background-clip background-position background-repeat background-origin mask-composite mask-mode mask-type mask-size mask-clip mask-position mask-repeat mask-origin fill stroke stroke-width object-fit object-position padding padding-inline padding-block padding-inline-start padding-inline-end padding-block-start padding-block-end padding-top padding-right padding-bottom padding-left text-align text-indent vertical-align font-family font-feature-settings font-size line-height font-weight letter-spacing text-wrap overflow-wrap word-break text-overflow hyphens white-space tab-size color text-transform font-style font-stretch font-variant-numeric text-decoration-line text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset -webkit-font-smoothing placeholder-color caret-color accent-color color-scheme opacity background-blend-mode mix-blend-mode box-shadow --tw-shadow --tw-shadow-color --tw-ring-shadow --tw-ring-color --tw-inset-shadow --tw-inset-shadow-color --tw-inset-ring-shadow --tw-inset-ring-color --tw-ring-offset-width --tw-ring-offset-color outline outline-width outline-offset outline-color --tw-blur --tw-brightness --tw-contrast --tw-drop-shadow --tw-grayscale --tw-hue-rotate --tw-invert --tw-saturate --tw-sepia filter --tw-backdrop-blur --tw-backdrop-brightness --tw-backdrop-contrast --tw-backdrop-grayscale --tw-backdrop-hue-rotate --tw-backdrop-invert --tw-backdrop-opacity --tw-backdrop-saturate --tw-backdrop-sepia backdrop-filter transition-property transition-behavior transition-delay transition-duration transition-timing-function will-change contain content forced-color-adjust"###
+pub const LEGACY_THEME: str = r###"animation.none	none
+animation.spin	spin 1s linear infinite
+animation.ping	ping 1s cubic-bezier(0, 0, 0.2, 1) infinite
+animation.pulse	pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite
+animation.bounce	bounce 1s infinite
+aria.busy	busy="true"
+aria.checked	checked="true"
+aria.disabled	disabled="true"
+aria.expanded	expanded="true"
+aria.hidden	hidden="true"
+aria.pressed	pressed="true"
+aria.readonly	readonly="true"
+aria.required	required="true"
+aria.selected	selected="true"
+aspectRatio.auto	auto
+aspectRatio.square	1 / 1
+aspectRatio.video	16 / 9
+backgroundImage.none	none
+backgroundImage.gradient-to-t	linear-gradient(to top, var(--tw-gradient-stops))
+backgroundImage.gradient-to-tr	linear-gradient(to top right, var(--tw-gradient-stops))
+backgroundImage.gradient-to-r	linear-gradient(to right, var(--tw-gradient-stops))
+backgroundImage.gradient-to-br	linear-gradient(to bottom right, var(--tw-gradient-stops))
+backgroundImage.gradient-to-b	linear-gradient(to bottom, var(--tw-gradient-stops))
+backgroundImage.gradient-to-bl	linear-gradient(to bottom left, var(--tw-gradient-stops))
+backgroundImage.gradient-to-l	linear-gradient(to left, var(--tw-gradient-stops))
+backgroundImage.gradient-to-tl	linear-gradient(to top left, var(--tw-gradient-stops))
+backgroundPosition.bottom	bottom
+backgroundPosition.center	center
+backgroundPosition.left	left
+backgroundPosition.left-bottom	left bottom
+backgroundPosition.left-top	left top
+backgroundPosition.right	right
+backgroundPosition.right-bottom	right bottom
+backgroundPosition.right-top	right top
+backgroundPosition.top	top
+backgroundSize.auto	auto
+backgroundSize.cover	cover
+backgroundSize.contain	contain
+blur.0	0
+blur.none	
+blur.sm	4px
+blur.DEFAULT	8px
+blur.md	12px
+blur.lg	16px
+blur.xl	24px
+blur.2xl	40px
+blur.3xl	64px
+borderColor.DEFAULT	currentcolor
+borderRadius.none	0px
+borderRadius.sm	0.125rem
+borderRadius.DEFAULT	0.25rem
+borderRadius.md	0.375rem
+borderRadius.lg	0.5rem
+borderRadius.xl	0.75rem
+borderRadius.2xl	1rem
+borderRadius.3xl	1.5rem
+borderRadius.full	9999px
+borderWidth.0	0px
+borderWidth.2	2px
+borderWidth.4	4px
+borderWidth.8	8px
+borderWidth.DEFAULT	1px
+boxShadow.sm	0 1px 2px 0 rgb(0 0 0 / 0.05)
+boxShadow.DEFAULT	0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)
+boxShadow.md	0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)
+boxShadow.lg	0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)
+boxShadow.xl	0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)
+boxShadow.2xl	0 25px 50px -12px rgb(0 0 0 / 0.25)
+boxShadow.inner	inset 0 2px 4px 0 rgb(0 0 0 / 0.05)
+boxShadow.none	none
+brightness.0	0
+brightness.50	.5
+brightness.75	.75
+brightness.90	.9
+brightness.95	.95
+brightness.100	1
+brightness.105	1.05
+brightness.110	1.1
+brightness.125	1.25
+brightness.150	1.5
+brightness.200	2
+columns.1	1
+columns.2	2
+columns.3	3
+columns.4	4
+columns.5	5
+columns.6	6
+columns.7	7
+columns.8	8
+columns.9	9
+columns.10	10
+columns.11	11
+columns.12	12
+columns.auto	auto
+columns.3xs	16rem
+columns.2xs	18rem
+columns.xs	20rem
+columns.sm	24rem
+columns.md	28rem
+columns.lg	32rem
+columns.xl	36rem
+columns.2xl	42rem
+columns.3xl	48rem
+columns.4xl	56rem
+columns.5xl	64rem
+columns.6xl	72rem
+columns.7xl	80rem
+content.none	none
+contrast.0	0
+contrast.50	.5
+contrast.75	.75
+contrast.100	1
+contrast.125	1.25
+contrast.150	1.5
+contrast.200	2
+cursor.auto	auto
+cursor.default	default
+cursor.pointer	pointer
+cursor.wait	wait
+cursor.text	text
+cursor.move	move
+cursor.help	help
+cursor.not-allowed	not-allowed
+cursor.none	none
+cursor.context-menu	context-menu
+cursor.progress	progress
+cursor.cell	cell
+cursor.crosshair	crosshair
+cursor.vertical-text	vertical-text
+cursor.alias	alias
+cursor.copy	copy
+cursor.no-drop	no-drop
+cursor.grab	grab
+cursor.grabbing	grabbing
+cursor.all-scroll	all-scroll
+cursor.col-resize	col-resize
+cursor.row-resize	row-resize
+cursor.n-resize	n-resize
+cursor.e-resize	e-resize
+cursor.s-resize	s-resize
+cursor.w-resize	w-resize
+cursor.ne-resize	ne-resize
+cursor.nw-resize	nw-resize
+cursor.se-resize	se-resize
+cursor.sw-resize	sw-resize
+cursor.ew-resize	ew-resize
+cursor.ns-resize	ns-resize
+cursor.nesw-resize	nesw-resize
+cursor.nwse-resize	nwse-resize
+cursor.zoom-in	zoom-in
+cursor.zoom-out	zoom-out
+dropShadow.sm	0 1px 1px rgb(0 0 0 / 0.05)
+dropShadow.DEFAULT	0 1px 2px rgb(0 0 0 / 0.1)
+dropShadow.md	0 4px 3px rgb(0 0 0 / 0.07)
+dropShadow.lg	0 10px 8px rgb(0 0 0 / 0.04)
+dropShadow.xl	0 20px 13px rgb(0 0 0 / 0.03)
+dropShadow.2xl	0 25px 25px rgb(0 0 0 / 0.15)
+dropShadow.none	0 0 #0000
+flex.1	1 1 0%
+flex.auto	1 1 auto
+flex.initial	0 1 auto
+flex.none	none
+flexBasis.auto	auto
+flexBasis.1/2	50%
+flexBasis.1/3	33.333333%
+flexBasis.2/3	66.666667%
+flexBasis.1/4	25%
+flexBasis.2/4	50%
+flexBasis.3/4	75%
+flexBasis.1/5	20%
+flexBasis.2/5	40%
+flexBasis.3/5	60%
+flexBasis.4/5	80%
+flexBasis.1/6	16.666667%
+flexBasis.2/6	33.333333%
+flexBasis.3/6	50%
+flexBasis.4/6	66.666667%
+flexBasis.5/6	83.333333%
+flexBasis.1/12	8.333333%
+flexBasis.2/12	16.666667%
+flexBasis.3/12	25%
+flexBasis.4/12	33.333333%
+flexBasis.5/12	41.666667%
+flexBasis.6/12	50%
+flexBasis.7/12	58.333333%
+flexBasis.8/12	66.666667%
+flexBasis.9/12	75%
+flexBasis.10/12	83.333333%
+flexBasis.11/12	91.666667%
+flexBasis.full	100%
+flexGrow.0	0
+flexGrow.DEFAULT	1
+flexShrink.0	0
+flexShrink.DEFAULT	1
+fontFamily.sans	-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"
+fontFamily.serif	ui-serif, Georgia, Cambria, "Times New Roman", Times, serif
+fontFamily.mono	ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace
+fontSize.xs	0.75rem
+fontSize.sm	0.875rem
+fontSize.base	1rem
+fontSize.lg	1.125rem
+fontSize.xl	1.25rem
+fontSize.2xl	1.5rem
+fontSize.3xl	1.875rem
+fontSize.4xl	2.25rem
+fontSize.5xl	3rem
+fontSize.6xl	3.75rem
+fontSize.7xl	4.5rem
+fontSize.8xl	6rem
+fontSize.9xl	8rem
+fontWeight.thin	100
+fontWeight.extralight	200
+fontWeight.light	300
+fontWeight.normal	400
+fontWeight.medium	500
+fontWeight.semibold	600
+fontWeight.bold	700
+fontWeight.extrabold	800
+fontWeight.black	900
+gradientColorStopPositions.0%	0%
+gradientColorStopPositions.5%	5%
+gradientColorStopPositions.10%	10%
+gradientColorStopPositions.15%	15%
+gradientColorStopPositions.20%	20%
+gradientColorStopPositions.25%	25%
+gradientColorStopPositions.30%	30%
+gradientColorStopPositions.35%	35%
+gradientColorStopPositions.40%	40%
+gradientColorStopPositions.45%	45%
+gradientColorStopPositions.50%	50%
+gradientColorStopPositions.55%	55%
+gradientColorStopPositions.60%	60%
+gradientColorStopPositions.65%	65%
+gradientColorStopPositions.70%	70%
+gradientColorStopPositions.75%	75%
+gradientColorStopPositions.80%	80%
+gradientColorStopPositions.85%	85%
+gradientColorStopPositions.90%	90%
+gradientColorStopPositions.95%	95%
+gradientColorStopPositions.100%	100%
+grayscale.0	0
+grayscale.DEFAULT	100%
+gridAutoColumns.auto	auto
+gridAutoColumns.min	min-content
+gridAutoColumns.max	max-content
+gridAutoColumns.fr	minmax(0, 1fr)
+gridAutoRows.auto	auto
+gridAutoRows.min	min-content
+gridAutoRows.max	max-content
+gridAutoRows.fr	minmax(0, 1fr)
+gridColumn.auto	auto
+gridColumn.span-1	span 1 / span 1
+gridColumn.span-2	span 2 / span 2
+gridColumn.span-3	span 3 / span 3
+gridColumn.span-4	span 4 / span 4
+gridColumn.span-5	span 5 / span 5
+gridColumn.span-6	span 6 / span 6
+gridColumn.span-7	span 7 / span 7
+gridColumn.span-8	span 8 / span 8
+gridColumn.span-9	span 9 / span 9
+gridColumn.span-10	span 10 / span 10
+gridColumn.span-11	span 11 / span 11
+gridColumn.span-12	span 12 / span 12
+gridColumn.span-full	1 / -1
+gridColumnEnd.1	1
+gridColumnEnd.2	2
+gridColumnEnd.3	3
+gridColumnEnd.4	4
+gridColumnEnd.5	5
+gridColumnEnd.6	6
+gridColumnEnd.7	7
+gridColumnEnd.8	8
+gridColumnEnd.9	9
+gridColumnEnd.10	10
+gridColumnEnd.11	11
+gridColumnEnd.12	12
+gridColumnEnd.13	13
+gridColumnEnd.auto	auto
+gridColumnStart.1	1
+gridColumnStart.2	2
+gridColumnStart.3	3
+gridColumnStart.4	4
+gridColumnStart.5	5
+gridColumnStart.6	6
+gridColumnStart.7	7
+gridColumnStart.8	8
+gridColumnStart.9	9
+gridColumnStart.10	10
+gridColumnStart.11	11
+gridColumnStart.12	12
+gridColumnStart.13	13
+gridColumnStart.auto	auto
+gridRow.auto	auto
+gridRow.span-1	span 1 / span 1
+gridRow.span-2	span 2 / span 2
+gridRow.span-3	span 3 / span 3
+gridRow.span-4	span 4 / span 4
+gridRow.span-5	span 5 / span 5
+gridRow.span-6	span 6 / span 6
+gridRow.span-7	span 7 / span 7
+gridRow.span-8	span 8 / span 8
+gridRow.span-9	span 9 / span 9
+gridRow.span-10	span 10 / span 10
+gridRow.span-11	span 11 / span 11
+gridRow.span-12	span 12 / span 12
+gridRow.span-full	1 / -1
+gridRowEnd.1	1
+gridRowEnd.2	2
+gridRowEnd.3	3
+gridRowEnd.4	4
+gridRowEnd.5	5
+gridRowEnd.6	6
+gridRowEnd.7	7
+gridRowEnd.8	8
+gridRowEnd.9	9
+gridRowEnd.10	10
+gridRowEnd.11	11
+gridRowEnd.12	12
+gridRowEnd.13	13
+gridRowEnd.auto	auto
+gridRowStart.1	1
+gridRowStart.2	2
+gridRowStart.3	3
+gridRowStart.4	4
+gridRowStart.5	5
+gridRowStart.6	6
+gridRowStart.7	7
+gridRowStart.8	8
+gridRowStart.9	9
+gridRowStart.10	10
+gridRowStart.11	11
+gridRowStart.12	12
+gridRowStart.13	13
+gridRowStart.auto	auto
+gridTemplateColumns.1	repeat(1, minmax(0, 1fr))
+gridTemplateColumns.2	repeat(2, minmax(0, 1fr))
+gridTemplateColumns.3	repeat(3, minmax(0, 1fr))
+gridTemplateColumns.4	repeat(4, minmax(0, 1fr))
+gridTemplateColumns.5	repeat(5, minmax(0, 1fr))
+gridTemplateColumns.6	repeat(6, minmax(0, 1fr))
+gridTemplateColumns.7	repeat(7, minmax(0, 1fr))
+gridTemplateColumns.8	repeat(8, minmax(0, 1fr))
+gridTemplateColumns.9	repeat(9, minmax(0, 1fr))
+gridTemplateColumns.10	repeat(10, minmax(0, 1fr))
+gridTemplateColumns.11	repeat(11, minmax(0, 1fr))
+gridTemplateColumns.12	repeat(12, minmax(0, 1fr))
+gridTemplateColumns.none	none
+gridTemplateColumns.subgrid	subgrid
+gridTemplateRows.1	repeat(1, minmax(0, 1fr))
+gridTemplateRows.2	repeat(2, minmax(0, 1fr))
+gridTemplateRows.3	repeat(3, minmax(0, 1fr))
+gridTemplateRows.4	repeat(4, minmax(0, 1fr))
+gridTemplateRows.5	repeat(5, minmax(0, 1fr))
+gridTemplateRows.6	repeat(6, minmax(0, 1fr))
+gridTemplateRows.7	repeat(7, minmax(0, 1fr))
+gridTemplateRows.8	repeat(8, minmax(0, 1fr))
+gridTemplateRows.9	repeat(9, minmax(0, 1fr))
+gridTemplateRows.10	repeat(10, minmax(0, 1fr))
+gridTemplateRows.11	repeat(11, minmax(0, 1fr))
+gridTemplateRows.12	repeat(12, minmax(0, 1fr))
+gridTemplateRows.none	none
+gridTemplateRows.subgrid	subgrid
+height.auto	auto
+height.1/2	50%
+height.1/3	33.333333%
+height.2/3	66.666667%
+height.1/4	25%
+height.2/4	50%
+height.3/4	75%
+height.1/5	20%
+height.2/5	40%
+height.3/5	60%
+height.4/5	80%
+height.1/6	16.666667%
+height.2/6	33.333333%
+height.3/6	50%
+height.4/6	66.666667%
+height.5/6	83.333333%
+height.full	100%
+height.screen	100vh
+height.svh	100svh
+height.lvh	100lvh
+height.dvh	100dvh
+height.min	min-content
+height.max	max-content
+height.fit	fit-content
+hueRotate.0	0deg
+hueRotate.15	15deg
+hueRotate.30	30deg
+hueRotate.60	60deg
+hueRotate.90	90deg
+hueRotate.180	180deg
+inset.auto	auto
+inset.1/2	50%
+inset.1/3	33.333333%
+inset.2/3	66.666667%
+inset.1/4	25%
+inset.2/4	50%
+inset.3/4	75%
+inset.full	100%
+invert.0	0
+invert.DEFAULT	100%
+letterSpacing.tighter	-0.05em
+letterSpacing.tight	-0.025em
+letterSpacing.normal	0em
+letterSpacing.wide	0.025em
+letterSpacing.wider	0.05em
+letterSpacing.widest	0.1em
+lineHeight.3	.75rem
+lineHeight.4	1rem
+lineHeight.5	1.25rem
+lineHeight.6	1.5rem
+lineHeight.7	1.75rem
+lineHeight.8	2rem
+lineHeight.9	2.25rem
+lineHeight.10	2.5rem
+lineHeight.none	1
+lineHeight.tight	1.25
+lineHeight.snug	1.375
+lineHeight.normal	1.5
+lineHeight.relaxed	1.625
+lineHeight.loose	2
+listStyleType.none	none
+listStyleType.disc	disc
+listStyleType.decimal	decimal
+listStyleImage.none	none
+margin.auto	auto
+lineClamp.1	1
+lineClamp.2	2
+lineClamp.3	3
+lineClamp.4	4
+lineClamp.5	5
+lineClamp.6	6
+maxHeight.none	none
+maxHeight.full	100%
+maxHeight.screen	100vh
+maxHeight.svh	100svh
+maxHeight.lvh	100lvh
+maxHeight.dvh	100dvh
+maxHeight.min	min-content
+maxHeight.max	max-content
+maxHeight.fit	fit-content
+maxWidth.none	none
+maxWidth.xs	20rem
+maxWidth.sm	24rem
+maxWidth.md	28rem
+maxWidth.lg	32rem
+maxWidth.xl	36rem
+maxWidth.2xl	42rem
+maxWidth.3xl	48rem
+maxWidth.4xl	56rem
+maxWidth.5xl	64rem
+maxWidth.6xl	72rem
+maxWidth.7xl	80rem
+maxWidth.full	100%
+maxWidth.min	min-content
+maxWidth.max	max-content
+maxWidth.fit	fit-content
+maxWidth.prose	65ch
+minHeight.full	100%
+minHeight.screen	100vh
+minHeight.svh	100svh
+minHeight.lvh	100lvh
+minHeight.dvh	100dvh
+minHeight.min	min-content
+minHeight.max	max-content
+minHeight.fit	fit-content
+minWidth.full	100%
+minWidth.min	min-content
+minWidth.max	max-content
+minWidth.fit	fit-content
+objectPosition.bottom	bottom
+objectPosition.center	center
+objectPosition.left	left
+objectPosition.left-bottom	left bottom
+objectPosition.left-top	left top
+objectPosition.right	right
+objectPosition.right-bottom	right bottom
+objectPosition.right-top	right top
+objectPosition.top	top
+opacity.0	0
+opacity.5	0.05
+opacity.10	0.1
+opacity.15	0.15
+opacity.20	0.2
+opacity.25	0.25
+opacity.30	0.3
+opacity.35	0.35
+opacity.40	0.4
+opacity.45	0.45
+opacity.50	0.5
+opacity.55	0.55
+opacity.60	0.6
+opacity.65	0.65
+opacity.70	0.7
+opacity.75	0.75
+opacity.80	0.8
+opacity.85	0.85
+opacity.90	0.9
+opacity.95	0.95
+opacity.100	1
+order.1	1
+order.2	2
+order.3	3
+order.4	4
+order.5	5
+order.6	6
+order.7	7
+order.8	8
+order.9	9
+order.10	10
+order.11	11
+order.12	12
+order.first	-9999
+order.last	9999
+order.none	0
+outlineOffset.0	0px
+outlineOffset.1	1px
+outlineOffset.2	2px
+outlineOffset.4	4px
+outlineOffset.8	8px
+outlineWidth.0	0px
+outlineWidth.1	1px
+outlineWidth.2	2px
+outlineWidth.4	4px
+outlineWidth.8	8px
+ringColor.DEFAULT	currentcolor
+ringOffsetWidth.0	0px
+ringOffsetWidth.1	1px
+ringOffsetWidth.2	2px
+ringOffsetWidth.4	4px
+ringOffsetWidth.8	8px
+ringOpacity.DEFAULT	0.5
+ringWidth.0	0px
+ringWidth.1	1px
+ringWidth.2	2px
+ringWidth.4	4px
+ringWidth.8	8px
+ringWidth.DEFAULT	3px
+rotate.0	0deg
+rotate.1	1deg
+rotate.2	2deg
+rotate.3	3deg
+rotate.6	6deg
+rotate.12	12deg
+rotate.45	45deg
+rotate.90	90deg
+rotate.180	180deg
+saturate.0	0
+saturate.50	.5
+saturate.100	1
+saturate.150	1.5
+saturate.200	2
+scale.0	0
+scale.50	.5
+scale.75	.75
+scale.90	.9
+scale.95	.95
+scale.100	1
+scale.105	1.05
+scale.110	1.1
+scale.125	1.25
+scale.150	1.5
+screens.sm	40rem
+screens.md	48rem
+screens.lg	64rem
+screens.xl	80rem
+screens.2xl	96rem
+sepia.0	0
+sepia.DEFAULT	100%
+skew.0	0deg
+skew.1	1deg
+skew.2	2deg
+skew.3	3deg
+skew.6	6deg
+skew.12	12deg
+spacing.0	0px
+spacing.1	0.25rem
+spacing.2	0.5rem
+spacing.3	0.75rem
+spacing.4	1rem
+spacing.5	1.25rem
+spacing.6	1.5rem
+spacing.7	1.75rem
+spacing.8	2rem
+spacing.9	2.25rem
+spacing.10	2.5rem
+spacing.11	2.75rem
+spacing.12	3rem
+spacing.14	3.5rem
+spacing.16	4rem
+spacing.20	5rem
+spacing.24	6rem
+spacing.28	7rem
+spacing.32	8rem
+spacing.36	9rem
+spacing.40	10rem
+spacing.44	11rem
+spacing.48	12rem
+spacing.52	13rem
+spacing.56	14rem
+spacing.60	15rem
+spacing.64	16rem
+spacing.72	18rem
+spacing.80	20rem
+spacing.96	24rem
+spacing.px	1px
+spacing.0.5	0.125rem
+spacing.1.5	0.375rem
+spacing.2.5	0.625rem
+spacing.3.5	0.875rem
+stroke.none	none
+strokeWidth.0	0
+strokeWidth.1	1
+strokeWidth.2	2
+textDecorationThickness.0	0px
+textDecorationThickness.1	1px
+textDecorationThickness.2	2px
+textDecorationThickness.4	4px
+textDecorationThickness.8	8px
+textDecorationThickness.auto	auto
+textDecorationThickness.from-font	from-font
+textUnderlineOffset.0	0px
+textUnderlineOffset.1	1px
+textUnderlineOffset.2	2px
+textUnderlineOffset.4	4px
+textUnderlineOffset.8	8px
+textUnderlineOffset.auto	auto
+transformOrigin.center	center
+transformOrigin.top	top
+transformOrigin.top-right	top right
+transformOrigin.right	right
+transformOrigin.bottom-right	bottom right
+transformOrigin.bottom	bottom
+transformOrigin.bottom-left	bottom left
+transformOrigin.left	left
+transformOrigin.top-left	top left
+transitionDelay.0	0s
+transitionDelay.75	75ms
+transitionDelay.100	100ms
+transitionDelay.150	150ms
+transitionDelay.200	200ms
+transitionDelay.300	300ms
+transitionDelay.500	500ms
+transitionDelay.700	700ms
+transitionDelay.1000	1000ms
+transitionDuration.0	0s
+transitionDuration.75	75ms
+transitionDuration.100	100ms
+transitionDuration.150	150ms
+transitionDuration.200	200ms
+transitionDuration.300	300ms
+transitionDuration.500	500ms
+transitionDuration.700	700ms
+transitionDuration.1000	1000ms
+transitionDuration.DEFAULT	150ms
+transitionProperty.none	none
+transitionProperty.all	all
+transitionProperty.DEFAULT	color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter
+transitionProperty.colors	color, background-color, border-color, outline-color, text-decoration-color, fill, stroke
+transitionProperty.opacity	opacity
+transitionProperty.shadow	box-shadow
+transitionProperty.transform	transform
+transitionTimingFunction.DEFAULT	cubic-bezier(0.4, 0, 0.2, 1)
+transitionTimingFunction.linear	linear
+transitionTimingFunction.in	cubic-bezier(0.4, 0, 1, 1)
+transitionTimingFunction.out	cubic-bezier(0, 0, 0.2, 1)
+transitionTimingFunction.in-out	cubic-bezier(0.4, 0, 0.2, 1)
+translate.1/2	50%
+translate.1/3	33.333333%
+translate.2/3	66.666667%
+translate.1/4	25%
+translate.2/4	50%
+translate.3/4	75%
+translate.full	100%
+size.auto	auto
+size.1/2	50%
+size.1/3	33.333333%
+size.2/3	66.666667%
+size.1/4	25%
+size.2/4	50%
+size.3/4	75%
+size.1/5	20%
+size.2/5	40%
+size.3/5	60%
+size.4/5	80%
+size.1/6	16.666667%
+size.2/6	33.333333%
+size.3/6	50%
+size.4/6	66.666667%
+size.5/6	83.333333%
+size.1/12	8.333333%
+size.2/12	16.666667%
+size.3/12	25%
+size.4/12	33.333333%
+size.5/12	41.666667%
+size.6/12	50%
+size.7/12	58.333333%
+size.8/12	66.666667%
+size.9/12	75%
+size.10/12	83.333333%
+size.11/12	91.666667%
+size.full	100%
+size.min	min-content
+size.max	max-content
+size.fit	fit-content
+width.auto	auto
+width.1/2	50%
+width.1/3	33.333333%
+width.2/3	66.666667%
+width.1/4	25%
+width.2/4	50%
+width.3/4	75%
+width.1/5	20%
+width.2/5	40%
+width.3/5	60%
+width.4/5	80%
+width.1/6	16.666667%
+width.2/6	33.333333%
+width.3/6	50%
+width.4/6	66.666667%
+width.5/6	83.333333%
+width.1/12	8.333333%
+width.2/12	16.666667%
+width.3/12	25%
+width.4/12	33.333333%
+width.5/12	41.666667%
+width.6/12	50%
+width.7/12	58.333333%
+width.8/12	66.666667%
+width.9/12	75%
+width.10/12	83.333333%
+width.11/12	91.666667%
+width.full	100%
+width.screen	100vw
+width.svw	100svw
+width.lvw	100lvw
+width.dvw	100dvw
+width.min	min-content
+width.max	max-content
+width.fit	fit-content
+willChange.auto	auto
+willChange.scroll	scroll-position
+willChange.contents	contents
+willChange.transform	transform
+zIndex.0	0
+zIndex.10	10
+zIndex.20	20
+zIndex.30	30
+zIndex.40	40
+zIndex.50	50
+zIndex.auto	auto"###
 pub const COLOR_NAMES: str = r###"black silver gray white maroon red purple fuchsia green lime olive yellow navy blue teal aqua aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor canvas canvastext linktext visitedtext activetext buttonface buttontext buttonborder field fieldtext highlight highlighttext selecteditem selecteditemtext mark marktext graytext accentcolor accentcolortext"###
 pub const SKIPPED_EXTENSIONS: str = r###"3dm 3ds 3g2 3gp 7z a aac adp ai aif aiff alz ape apk appimage ar arj asf au avi avif bak baml bh bin bk bmp btif bz2 bzip2 cab caf cgm class cmx cpio cr2 cur dat db dcm deb dex djvu dll dmg dng doc docm docx dot dotm dra DS_Store dsk dts dtshd dvb dwg dxf ecelp4800 ecelp7470 ecelp9600 egg eol eot epub exe exr f4v fbs fh fla flac flatpak fli flv fpx fst fvt g3 geojson gh gif graffle gz gzip h261 h263 h264 hdr icns ico ief img ipa iso jar jpeg jpg jpgv jpm jxr key ktx lha lib lockb lvp lz lzh lzma lzo m3u m4a m4v mar mdi mht mid midi mj2 mka mkv mmr mng mobi mov movie mp3 mp4 mp4a mpeg mpg mpga mxu nef node npx numbers nupkg o oa odp ods odt oga ogg ogv otf ott pages pbm pcx pdb pdf pea pgm pic plist png pnm pot potm potx ppa ppam ppm pps ppsm ppsx ppt pptm pptx psd pya pyc pyo pyv qt rar ras raw resources rgb rip rlc rmf rmvb rpm rtf rz s3m s7z scpt sgi shar sil sketch slk smv snap snk so sqlite sqlite3 stl storedata sub suo swf symbolsarchive tar tbz tbz2 tga tgz thmx tif tiff tlz ttc ttf txz udf uvh uvi uvm uvp uvs uvu viv vob war wasm wav wax wbmp wdp weba webm webp whl wim wm wma wmv wmx woff woff2 wrm wvx xbm xif xla xlam xls xlsb xlsm xlsx xlt xltm xltx xm xmind xpi xpm xwd xz z zip zipx less lock sass scss styl log"###
 pub const SKIPPED_FOLDERS: str = r###".git .hg .jj .next .parcel-cache .pnpm-store .svelte-kit .svn .turbo .venv .vercel .yarn __pycache__ node_modules venv"###

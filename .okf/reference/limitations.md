@@ -4,7 +4,7 @@ title: Limitations
 description: What veinwind can't do compared with Tailwind CSS 4.3.5.
 tags: [reference, scope]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-31T21:09:33Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-31T21:17:32Z }
 sources:
   - { id: readme, resource: "../../README.md", title: "README" }
   - { id: sheet, resource: "../../sheet.blood", title: "sheet.blood" }
@@ -16,11 +16,10 @@ sources:
 | Feature | What happens |
 |---|---|
 | `@plugin`, `@config` | Error, they need JavaScript[^sheet] |
-| `@utility name-*` with `--value()` | Error[^sheet] |
-| `theme(colors.red.500)` with dots | Error in a stylesheet. In a class name the class is dropped |
 | `@scope` in variants | Handled like any other at-rule[^readme] |
 | Minify | Removes whitespace only[^readme] |
 | Source maps | Not available |
+| Relative `url()` in imported stylesheets | Not rewritten |
 
 # File search
 
@@ -30,7 +29,7 @@ sources:
 
 # Platforms
 
-Only macOS on Apple Silicon has been tried.
+Binaries exist for macOS and Linux on ARM and x64. The Linux ones are static and also run on Alpine. Windows isn't built.
 
 [^readme]: README
 [^sheet]: sheet.blood
