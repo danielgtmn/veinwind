@@ -199,7 +199,8 @@ priv fn Design.call(d: Design, name: str, args: Vec<str>, inline: bool) -> str f
         path = std.text.trim(cut(path, 0, slash))
     }
     let rest = if args.len() > 1 { std.text.join(args.slice(1, args.len()), ", ") } else { "" }
-    let .Some(v) = d.theme.resolve(.None, path, direct) else {
+    let resolved = if path.starts_with("--") { d.theme.resolve(.None, path, direct) } else { d.legacy_value(path) }
+    let .Some(v) = resolved else {
         if !rest.is_empty() { return rest }
         fail BadCss { why: "Could not resolve value for theme function: `theme($path)`" }
     }

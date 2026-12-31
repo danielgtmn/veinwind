@@ -33,6 +33,21 @@ test "matches the original with a custom theme, variants, utilities and @apply" 
     }
 }
 
+test "matches the original for utilities with values" {
+    provide { std.sys.SystemFs } {
+        let names = words(std.sys.Fs.read_text("tests/golden/values.txt")?)
+        assert built(std.sys.Fs.read_text("tests/golden/values.css")?, names)? == std.sys.Fs.read_text("tests/golden/values.out.css")?
+    }
+}
+
+test "reads theme paths from version 3" {
+    provide { std.sys.SystemFs } {
+        let css = built("@import \"tailwindcss\"; a { color: theme(colors.red.500 / 50%); margin: theme(spacing.4); z-index: theme(zIndex.10); }", [])?
+        assert css.contains("color: color-mix(in oklab, oklch(63.7% 0.237 25.331) 50%, transparent);")
+        assert css.contains("margin: 1rem;") && css.contains("z-index: 10;")
+    }
+}
+
 priv fn scanned(s: str, kind: str) -> str {
     let found: std.OrderedMap<str, bool> = std.OrderedMap.new()
     scan(std.bytes.of_str(s), kind, mut found)

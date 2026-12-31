@@ -341,6 +341,11 @@ priv fn has_type(s: str, kind: str) -> bool {
         "length" => is_length(s),
         "percentage" => is_percentage(s),
         "number" => is_number(s),
+        "integer" => is_int(s),
+        "ratio" => {
+            let p = s.split("/")
+            has_math(s) || (p.len() == 2 && is_plain_number(std.text.trim(p[0])) && is_plain_number(std.text.trim(p[1])))
+        }
         "url" => is_url(s),
         "position" => is_position(s),
         "bg-size" => is_bg_size(s),

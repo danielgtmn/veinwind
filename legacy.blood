@@ -1,0 +1,91 @@
+/// Paths from version 3, such as `theme(colors.red.500)`.
+namespace veinwind
+
+/// The theme namespace for a section of the old config, "" when it has none.
+priv fn space_for(section: str) -> str {
+    match section {
+        "colors" | "backgroundColor" | "textColor" | "borderColor" | "accentColor" | "caretColor" | "divideColor" | "outlineColor" | "placeholderColor" | "ringColor" | "ringOffsetColor" | "boxShadowColor" | "textDecorationColor" | "gradientColorStops" | "fill" | "stroke" => "--color",
+        "screens" => "--breakpoint",
+        "fontFamily" => "--font",
+        "fontSize" => "--text",
+        "fontWeight" => "--font-weight",
+        "borderRadius" => "--radius",
+        "boxShadow" => "--shadow",
+        "dropShadow" => "--drop-shadow",
+        "lineHeight" => "--leading",
+        "letterSpacing" => "--tracking",
+        "maxWidth" => "--container",
+        "animation" => "--animate",
+        "transitionTimingFunction" => "--ease",
+        "aspectRatio" => "--aspect",
+        "blur" | "perspective" | "spacing" => "--$section",
+        _ => "",
+    }
+}
+
+priv fn uses_spacing(section: str) -> bool {
+    match section {
+        "spacing" | "padding" | "margin" | "width" | "height" | "size" | "minWidth" | "minHeight" | "maxWidth" | "maxHeight" | "gap" | "inset" | "space" | "translate" | "flexBasis" | "textIndent" | "scrollMargin" | "scrollPadding" | "borderSpacing" => true,
+        _ => false,
+    }
+}
+
+/// `lineHeight` as `line-height`
+priv fn kebab(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push_byte('-')
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    text_of(out)
+}
+
+pub fn Design.legacy_value(d: Design, path: str) -> Option<str> {
+    // `spacing[2.5]` keeps its dot, everything else splits on dots
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= path.len() {
+        let c: u8 = if i < path.len() { path.byte(i) } else { '.' }
+        if c == '.' || c == '[' {
+            if i > start { parts.push(cut(path, start, i)) }
+            start = i + 1
+        }
+        if c == '[' {
+            let end = path.find_from("]", i) ?? path.len()
+            parts.push(std.text.trim_matches(cut(path, i + 1, end), "\"'"))
+            i = end
+            start = end + 1
+        }
+        i += 1
+    }
+    if parts.len() < 2 { return .None }
+    let section = parts[0].clone()
+    let space = space_for(section)
+    let companion = ""
+    if parts.len() == 4 && parts[2] == "1" && section == "fontSize" {
+        companion = "--${kebab(parts[3])}"
+        parts.truncate(2)
+    }
+    let name = std.text.join(parts.slice(1, parts.len()), "-")
+    if !space.is_empty() {
+        let key = if name == "DEFAULT" { space.clone() } else { "$space-$name$companion" }
+        // version 4 changed these two scales, old paths keep the old values unless the theme sets its own
+        let renamed = section == "blur" || section == "dropShadow"
+        if d.theme.values.get_view(key) is .Some(v) {
+            if !(renamed && v.flags.fallback) { return .Some(std.text.join(v.text.split("\n").map { l => std.text.trim(l) }, " ")) }
+        }
+    }
+    if !companion.is_empty() { return .None }
+    let wanted = "$section.${std.text.join(parts.slice(1, parts.len()), ".")}\t"
+    for line in LEGACY_THEME.split("\n") {
+        if line.starts_with(wanted) { return .Some(cut(line, wanted.len(), line.len())) }
+    }
+    if uses_spacing(section) && section != "spacing" { return d.legacy_value("spacing[$name]") }
+    .None
+}

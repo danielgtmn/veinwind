@@ -4,7 +4,7 @@ title: Data tables in data.blood
 description: Row types and the template syntax of the generated utility and variant tables.
 tags: [data, generated]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-31T21:09:33Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-31T21:17:32Z }
 sources:
   - { id: extract, resource: "../../tools/extract.mjs", title: "tools/extract.mjs" }
   - { id: design, resource: "../../design.blood", title: "design.blood" }
@@ -39,6 +39,8 @@ selector^ … |            rule, or at-rule when it starts with @
 @slot^|                  the wrapped rules (variants only)
 @at-root^ … |            moves to the top level
 ```
+
+`LEGACY_THEME` holds the default values of version 3 by dotted path. `SKIPPED_*` lists what the file search leaves out.
 
 # Not in the tables
 

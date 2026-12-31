@@ -13,6 +13,8 @@ pub struct Sheet {
     /// Classes from `@source inline(…)`.
     pub inline: Vec<str>
     pub ignored: Vec<str>
+    /// Files read through `@import` and `@reference`.
+    pub imported: Vec<str>
 }
 
 struct Reader {
@@ -34,15 +36,23 @@ struct Place { reference: bool = false, nested: bool = false }
 
 pub fn read_sheet(css: str, base: str) -> Sheet needs { std.sys.Fs } fails { BadCss, std.sys.IoError } {
     let r = Reader { theme: Theme.new(), variants: [], utilities: [], sources: [], inline: [], ignored: [], important: false, scan_base: true, base: base.clone(), has_theme: false, has_utilities: false }
-    let ast = r.collect(imports(parse_css(css)?, base, 0)?, Place {})?
+    let imported: Vec<str> = []
+    let ast = r.collect(imports(parse_css(css)?, base, 0, mut imported)?, Place {})?
     let d = Design.new(r.theme)
     d.important = r.important
     for v in r.variants { register_variant(mut d, v)? }
     for u in r.utilities {
-        if u.text.ends_with("-*") { fail BadCss { why: "`@utility ${u.text}` takes a value, which veinwind doesn't support yet" } }
         let nodes = u.nodes.clone()
         d.at_variants(mut nodes)?
-        d.custom.insert(unescape(u.text), at_root_keyframes(nodes))
+        let name = unescape(u.text)
+        if !is_utility_name(name) { fail BadCss { why: "`@utility $name` defines an invalid utility name. Utilities should be alphanumeric, start with a lowercase letter and may end in `-*`." } }
+        nodes = at_root_keyframes(nodes)
+        if name.ends_with("-*") {
+            normalize_values(mut nodes)
+            d.custom_values.insert(cut(name, 0, name.len() - 2), nodes)
+        } else {
+            d.custom.insert(name, nodes)
+        }
     }
     // utilities may use each other, a few rounds settle any order
     for _ in 0..8 {
@@ -53,6 +63,13 @@ pub fn read_sheet(css: str, base: str) -> Sheet needs { std.sys.Fs } fails { Bad
             left = true
             d.apply_rules(mut nodes)?
             d.custom.insert(name.clone(), nodes)
+        }
+        for name in d.custom_values.keys() {
+            let nodes = d.custom_values.lookup(name) ?? []
+            if !uses_apply(nodes) { continue }
+            left = true
+            d.apply_rules(mut nodes)?
+            d.custom_values.insert(name.clone(), nodes)
         }
         if !left { break }
     }
@@ -68,7 +85,17 @@ pub fn read_sheet(css: str, base: str) -> Sheet needs { std.sys.Fs } fails { Bad
     d.at_variants(mut ast)?
     d.functions(mut ast)?
     d.apply_rules(mut ast)?
-    Sheet { design: d, ast, sources: r.sources.clone(), scan_base: r.scan_base, base: r.base.clone(), inline: r.inline.clone(), ignored: r.ignored.clone() }
+    Sheet { design: d, ast, sources: r.sources.clone(), scan_base: r.scan_base, base: r.base.clone(), inline: r.inline.clone(), ignored: r.ignored.clone(), imported }
+}
+
+priv fn is_utility_name(name: str) -> bool {
+    let s = if name.ends_with("-*") { cut(name, 0, name.len() - 2) } else { name.clone() }
+    if s.is_empty() || !(is_lower(s.byte(0)) || (s.byte(0) == '-' && s.len() > 1 && is_lower(s.byte(1)))) { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !is_alpha(c) && !is_digit(c) && !has_byte("-_./%", c) { return false }
+    }
+    true
 }
 
 priv fn uses_apply(nodes: Vec<Node>) -> bool {
@@ -123,12 +150,12 @@ priv fn put_theme(nodes: Vec<Node>, vars: Vec<Node>) -> Vec<Node> {
 priv fn unquote(s: str) -> str { std.text.trim_matches(std.text.trim(s), "\"'") }
 
 /// Inlines `@import` and `@reference`. Web addresses stay as they are.
-priv fn imports(nodes: Vec<Node>, base: str, depth: u64) -> Vec<Node> needs { std.sys.Fs } fails { BadCss, std.sys.IoError } {
+priv fn imports(nodes: Vec<Node>, base: str, depth: u64, mut seen: Vec<str>) -> Vec<Node> needs { std.sys.Fs } fails { BadCss, std.sys.IoError } {
     if depth > 100 { fail BadCss { why: "Too many nested imports in $base" } }
     let out: Vec<Node> = []
     for n in nodes {
         if n.kind != .At || (n.name != "@import" && n.name != "@reference") {
-            out.push(Node { nodes: imports(n.nodes, base, depth)?, ..n.clone() })
+            out.push(Node { nodes: imports(n.nodes, base, depth, mut seen)?, ..n.clone() })
             continue
         }
         let parts = parse_value(n.text)
@@ -147,11 +174,12 @@ priv fn imports(nodes: Vec<Node>, base: str, depth: u64) -> Vec<Node> needs { st
             _ => "",
         }
         if !builtin.is_empty() {
-            inner = imports(parse_css(builtin)?, base, depth + 1)?
+            inner = imports(parse_css(builtin)?, base, depth + 1, mut seen)?
         } else {
-            let path = std.path.normalize(std.path.join(base, name))
+            let path = find_stylesheet(name, base)
             let css = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail BadCss { why: "$path is not UTF-8 text" }, _ => fail BadCss { why: "Can't read the imported file $path" } }
-            inner = imports(parse_css(css)?, std.path.parent(path) ?? ".", depth + 1)?
+            if !seen.contains(path) { seen.push(path.clone()) }
+            inner = imports(parse_css(css)?, std.path.parent(path) ?? ".", depth + 1, mut seen)?
         }
         let rest: Vec<Value> = []
         let layer: Option<str> = .None
@@ -174,6 +202,55 @@ priv fn imports(nodes: Vec<Node>, base: str, depth: u64) -> Vec<Node> needs { st
         out.append_cloned(inner)
     }
     out
+}
+
+/// Relative files first, then packages in the node_modules folders above.
+priv fn find_stylesheet(name: str, base: str) -> str needs { std.sys.Fs } {
+    let near = std.path.normalize(std.path.join(base, name))
+    if is_file(near) { return near }
+    if is_file("$near.css") { return "$near.css" }
+    if name.starts_with(".") || name.starts_with("/") { return near }
+    let parts = name.split("/")
+    let size: u64 = if name.starts_with("@") { 2 } else { 1 }
+    if parts.len() < size { return near }
+    let pkg = std.text.join(parts.slice(0, size), "/")
+    let rest = std.text.join(parts.slice(size, parts.len()), "/")
+    let dir = std.sys.Fs.resolve(if base.is_empty() { "." } else { base }) catch { _ => base.clone() }
+    while true {
+        let root = std.path.join(dir, "node_modules/$pkg")
+        let json = std.sys.Fs.read_text(std.path.join(root, "package.json")) catch { _ => "" }
+        if !json.is_empty() {
+            let file = package_style(json, rest)
+            for f in [file.clone(), rest.clone(), "$rest.css", "index.css"] {
+                let path = std.path.normalize(std.path.join(root, f))
+                if !f.is_empty() && f != ".css" && is_file(path) { return path }
+            }
+            return near
+        }
+        let up = std.path.parent(dir) ?? dir
+        if up == dir { return near }
+        dir = up
+    }
+    near
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return false }
+    st.kind == .File
+}
+
+/// What package.json names for its stylesheet: `exports` with a `style` condition, or `style`.
+priv fn package_style(json: str, rest: str) -> str {
+    let doc = std.json.Value.parse(json) catch { _ => return "" }
+    let key = if rest.is_empty() { "." } else { "./$rest" }
+    if doc.get_view("exports") is .Some(all) {
+        if all.get_view(key) is .Some(entry) {
+            if entry.as_str() is .Some(s) && s.ends_with(".css") { return s }
+            if entry.get_view("style") is .Some(s) { return s.as_str() ?? "" }
+        }
+    }
+    if rest.is_empty() && doc.get_view("style") is .Some(s) { return s.as_str() ?? "" }
+    ""
 }
 
 /// Appends to the parameters of every rule called `name`.

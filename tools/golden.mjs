@@ -11,9 +11,15 @@ const loadStylesheet = async (id) => {
   const path = join(npm, name)
   return { path, base: npm, content: readFileSync(path, 'utf8') }
 }
-for (const [css, names, out] of [['@import "tailwindcss";', 'classes.txt', 'classes.css'], [readFileSync(new URL('custom.css', golden), 'utf8'), 'custom.txt', 'custom.out.css']]) {
+const input = (name) => readFileSync(new URL(name, golden), 'utf8')
+const cases = [
+  ['@import "tailwindcss";', 'classes.txt', 'classes.css'],
+  [input('custom.css'), 'custom.txt', 'custom.out.css'],
+  [input('values.css'), 'values.txt', 'values.out.css'],
+]
+for (const [css, names, out] of cases) {
   const c = await compile(css, { loadStylesheet })
-  const text = c.build(readFileSync(new URL(names, golden), 'utf8').split(/\s+/).filter(Boolean))
+  const text = c.build(input(names).split(/\s+/).filter(Boolean))
   // the first line is the banner, which differs on purpose
   writeFileSync(new URL(out, golden), text.slice(text.indexOf('\n') + 1))
 }

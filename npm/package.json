@@ -1,0 +1,21 @@
+{
+  "name": "veinwind",
+  "version": "0.1.0",
+  "description": "Just a test project: Tailwind CSS as one native binary, written in Blood. Not affiliated with Tailwind Labs.",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/danielgtmn/veinwind.git" },
+  "homepage": "https://github.com/danielgtmn/veinwind",
+  "keywords": ["tailwindcss", "css", "vite-plugin", "postcss-plugin", "blood"],
+  "type": "commonjs",
+  "bin": { "veinwind": "cli.js" },
+  "exports": {
+    ".": "./run.js",
+    "./vite": { "types": "./vite.d.mts", "default": "./vite.mjs" },
+    "./postcss": "./postcss.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["bin", "*.js", "*.mjs", "*.d.mts", "LICENSE", "README.md"],
+  "engines": { "node": ">=20" },
+  "os": ["darwin", "linux"],
+  "cpu": ["arm64", "x64"]
+}

@@ -18,6 +18,8 @@ pub struct Design {
     rows: Map<str, Vec<str>>
     statics: Map<str, str>
     pub custom: Map<str, Vec<Node>>
+    /// Utilities with a value, by the name in front of `-*`.
+    pub custom_values: Map<str, Vec<Node>>
     pub variants: Map<str, VariantDef>
     order: Map<str, u64>
     pub important: bool = false
@@ -26,7 +28,7 @@ pub struct Design {
 const SPECIAL: str = "flex scale -scale rotate -rotate transform bg-linear -bg-linear bg-conic -bg-conic bg-radial bg mask font filter backdrop-filter duration text @container start -start end -end max-w-screen flex-shrink flex-grow"
 
 pub fn Design.new(theme: Theme) -> Design {
-    let d = Design { theme: theme.clone(), rows: Map.new(), statics: Map.new(), custom: Map.new(), variants: Map.new(), order: Map.new() }
+    let d = Design { theme: theme.clone(), rows: Map.new(), statics: Map.new(), custom: Map.new(), custom_values: Map.new(), variants: Map.new(), order: Map.new() }
     for line in UTILITIES.split("\n") {
         let cols = line.split("\t")
         match cols[0] {
@@ -67,7 +69,7 @@ pub fn Design.new(theme: Theme) -> Design {
 }
 
 pub fn Design.has_static(d: Design, name: str) -> bool { d.statics.contains(name) || d.custom.contains(name) || name == "container" }
-pub fn Design.has_functional(d: Design, name: str) -> bool { d.rows.contains(name) }
+pub fn Design.has_functional(d: Design, name: str) -> bool { d.rows.contains(name) || d.custom_values.contains(name) }
 
 /// Adds or replaces a variant. A replaced one keeps its place in the order.
 pub fn Design.add_variant(mut d: Design, name: str, body: Vec<Node>) {

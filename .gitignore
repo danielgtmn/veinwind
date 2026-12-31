@@ -7,3 +7,8 @@
 *.o
 *.obj
 /veinwind
+/npm/bin/
+/npm/*.tgz
+/npm/README.md
+/npm/LICENSE
+node_modules/

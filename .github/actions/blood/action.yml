@@ -1,0 +1,16 @@
+name: Blood
+description: Installs the pinned Blood compiler
+inputs:
+  version:
+    default: 0.0.28
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld musl-dev
+    - shell: bash
+      run: |
+        curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${{ inputs.version }}/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+        sh "$RUNNER_TEMP/install.sh" --version "${{ inputs.version }}"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
