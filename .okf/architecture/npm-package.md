@@ -22,7 +22,7 @@ The plugin registers every searched file with `addWatchFile`, so an edit updates
 
 # Releases
 
-A tag `vX.Y.Z` builds, tests and publishes a GitHub release with `veinwind.tgz`, the single binaries and checksums. The tag has to match `npm/package.json`. Publishing to the npm registry is not automated.
+A tag `vX.Y.Z` builds, tests and publishes a GitHub release with `veinwind.tgz`, the single binaries and checksums. The tag has to match `npm/package.json`. Publishing to npm is a manual step: download `veinwind.tgz` from the release and run `npm publish veinwind.tgz`.
 
 [^run]: npm/run.js
 [^vite]: npm/vite.mjs

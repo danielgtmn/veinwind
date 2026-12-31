@@ -10,7 +10,7 @@ By the way, this has nothing to do with Tailwind Labs. They didn't make it and d
 ## Install
 
 ```sh
-npm install -D https://github.com/danielgtmn/veinwind/releases/latest/download/veinwind.tgz
+npm install -D veinwind
 ```
 
 The package contains binaries for macOS and Linux, on ARM and x64. Windows works through WSL only. Without Node, take a binary from the [releases](https://github.com/danielgtmn/veinwind/releases/latest) and make it executable.
