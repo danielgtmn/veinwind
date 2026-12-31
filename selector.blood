@@ -1,0 +1,298 @@
+/// Selector parsing, used to put a parent selector in place of `&` with as little `:is()` as possible.
+namespace veinwind
+
+@derive(Copy, Eq)
+pub enum SelKind { Simple, Fun, Combinator, Raw, Compound, Complex, List }
+
+pub struct Sel { pub kind: SelKind, pub text: str = "", pub nodes: Vec<Sel> = [] }
+
+struct SelFrame { target: Vec<Sel>, list: Option<Vec<Sel>>, combinator: bool, name: str }
+
+struct SelParser { target: Vec<Sel>, list: Option<Vec<Sel>>, combinator: bool, stack: Vec<SelFrame> }
+
+priv fn SelParser.append(mut p: SelParser, move node: Sel) {
+    if p.target.len() > 0 {
+        let last = p.target.len() - 1
+        if p.target[last].kind == .Compound {
+            p.target[last].nodes.push(move node)
+            return
+        }
+        if p.target[last].kind != .List && p.target[last].kind != .Combinator {
+            let old = p.target.pop() catch { _ => return }
+            p.target.push(Sel { kind: .Compound, nodes: [move old, move node] })
+            return
+        }
+    }
+    p.target.push(move node)
+}
+
+priv fn SelParser.flush(mut p: SelParser, s: str, from: u64, to: u64) {
+    if to > from { p.append(Sel { kind: .Simple, text: cut(s, from, to) }) }
+}
+
+priv fn SelParser.current(mut p: SelParser) -> Sel {
+    let nodes = std.mem.take(mut p.target)
+    if nodes.len() == 1 { return nodes[0].clone() }
+    Sel { kind: if p.combinator { SelKind.Complex } else { SelKind.Compound }, nodes }
+}
+
+/// Ends a selector list or function body and returns its nodes.
+priv fn SelParser.close(mut p: SelParser) -> Vec<Sel> {
+    if std.mem.replace(mut p.list, .None) is .Some(items) {
+        let all = items.clone()
+        all.push(p.current())
+        return [Sel { kind: .List, nodes: all }]
+    }
+    if p.combinator { return [Sel { kind: .Complex, nodes: std.mem.take(mut p.target) }] }
+    std.mem.take(mut p.target)
+}
+
+priv fn is_combinator(c: u8) -> bool { c == '>' || c == '\n' || c == ' ' || c == '+' || c == '\t' || c == '~' }
+
+priv fn matching(s: str, at: u64, open: u8, close: u8) -> u64 {
+    let depth: u64 = 0
+    for j in at + 1..s.len() {
+        if s.byte(j) == open { depth += 1 }
+        if s.byte(j) == close {
+            if depth == 0 { return j }
+            depth -= 1
+        }
+    }
+    s.len() - 1
+}
+
+pub fn parse_selector(s: str) -> Vec<Sel> {
+    let p = SelParser { target: [], list: .None, combinator: false, stack: [] }
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            i = std.num.min(i + 2, s.len())
+        } else if c == '"' || c == '\'' {
+            i = skip_string(s, i)
+        } else if c == ',' {
+            p.flush(s, start, i)
+            i += 1
+            while i < s.len() && is_space(s.byte(i)) { i += 1 }
+            let items: Vec<Sel> = std.mem.replace(mut p.list, .None) ?? []
+            items.push(p.current())
+            p.list = .Some(items)
+            p.combinator = false
+            start = i
+        } else if is_combinator(c) {
+            p.flush(s, start, i)
+            let end = i
+            while end < s.len() && is_combinator(s.byte(end)) { end += 1 }
+            let v = std.text.trim(cut(s, i, end))
+            i = end
+            start = i
+            if v.is_empty() && (p.target.is_empty() || end >= s.len() || s.byte(end) == ',') { continue }
+            p.target.push(Sel { kind: .Combinator, text: if v.is_empty() { " " } else { v } })
+            p.combinator = true
+        } else if c == '(' {
+            let name = cut(s, start, i)
+            let nested = match name {
+                ":not" | ":where" | ":has" | ":is" | ":-moz-any" | ":-webkit-any" => true,
+                _ => false,
+            }
+            if nested {
+                p.stack.push(SelFrame { target: std.mem.take(mut p.target), list: std.mem.replace(mut p.list, .None), combinator: p.combinator, name })
+                p.combinator = false
+                i += 1
+            } else {
+                let end = matching(s, i, '(', ')')
+                let body = if i + 1 < end { cut(s, i + 1, end) } else { "" }
+                let kids: Vec<Sel> = [Sel { kind: .Raw, text: body.clone() }]
+                if name == ":nth-child" || name == ":nth-last-child" {
+                    if (try body.find("of ")) is .Ok(at) {
+                        kids = [Sel { kind: .Raw, text: cut(body, 0, at + 3) }]
+                        kids.append_cloned(parse_selector(cut(body, at + 3, body.len())))
+                    }
+                }
+                p.append(Sel { kind: .Fun, text: name, nodes: kids })
+                i = end + 1
+            }
+            start = i
+        } else if c == ')' {
+            p.flush(s, start, i)
+            i += 1
+            start = i
+            let nodes = p.close()
+            let f = p.stack.pop() catch { _ => continue }
+            p.target = f.target.clone()
+            p.list = f.list.clone()
+            p.combinator = f.combinator
+            p.append(Sel { kind: .Fun, text: f.name.clone(), nodes })
+        } else if c == '.' || c == ':' || c == '#' {
+            if !(c == ':' && i == start + 1 && s.byte(start) == ':') {
+                p.flush(s, start, i)
+                start = i
+            }
+            i += 1
+        } else if c == '[' {
+            p.flush(s, start, i)
+            let end = matching(s, i, '[', ']') + 1
+            p.append(Sel { kind: .Simple, text: cut(s, i, end) })
+            i = end
+            start = i
+        } else if c == '&' || c == '*' {
+            p.flush(s, start, i)
+            p.append(Sel { kind: .Simple, text: cut(s, i, i + 1) })
+            i += 1
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    p.flush(s, start, s.len())
+    p.close()
+}
+
+pub fn show_selector(nodes: Vec<Sel>) -> str {
+    let out = ""
+    push_selector(mut out, nodes)
+    out
+}
+
+priv fn push_selector(mut out: str, nodes: Vec<Sel>) {
+    for n in nodes {
+        match n.kind {
+            .Simple | .Raw => out.push(n.text),
+            .Combinator => {
+                if n.text == " " {
+                    out.push(" ")
+                } else {
+                    out.push(" ${n.text} ")
+                }
+            }
+            .Fun => {
+                out.push(n.text)
+                out.push("(")
+                push_selector(mut out, n.nodes)
+                out.push(")")
+            }
+            .List => {
+                for i in 0..n.nodes.len() {
+                    if i > 0 { out.push(", ") }
+                    push_selector(mut out, [n.nodes[i].clone()])
+                }
+            }
+            .Compound | .Complex => push_selector(mut out, n.nodes),
+        }
+    }
+}
+
+/// Top level selectors have no parent, there `&` means the root.
+pub fn replace_amp(s: str, with: str) -> str {
+    if !has_byte(s, '&') { return s.clone() }
+    let ast = parse_selector(s)
+    swap_amp(mut ast, with)
+    show_selector(ast)
+}
+
+priv fn swap_amp(mut nodes: Vec<Sel>, with: str) {
+    for i in 0..nodes.len() {
+        if nodes[i].kind == .Simple && nodes[i].text == "&" { nodes[i].text = with.clone() }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        swap_amp(mut kids, with)
+        nodes[i].nodes = kids
+    }
+}
+
+pub fn nest(selector: str, parent: str) -> str {
+    let up = parse_selector(parent)
+    let up_list = up.len() == 1 && up[0].kind == .List
+    if !has_byte(selector, '&') {
+        return if up_list { ":is($parent) $selector" } else { "$parent $selector" }
+    }
+    let up_complex = up.len() > 0 && up[0].kind == .Complex
+    let ast = parse_selector(selector)
+    show_selector(put_parent(ast, parent, up_list, up_complex, .None, false))
+}
+
+/// `within` is the kind of node around `nodes`, `not_first` whether that one follows a combinator.
+priv fn put_parent(nodes: Vec<Sel>, parent: str, list: bool, complex: bool, within: Option<SelKind>, not_first: bool) -> Vec<Sel> {
+    let out: Vec<Sel> = []
+    for i in 0..nodes.len() {
+        let n = nodes[i].clone()
+        if n.kind == .Simple && n.text == "&" {
+            let bare = false
+            let starts_with_type = !parent.is_empty() && (is_alpha(parent.byte(0)) || parent.byte(0) == '*')
+            if !list && within is .Some(w) {
+                if w == .Complex {
+                    bare = i == 0 || !complex
+                } else if w == .Compound {
+                    let type_follows = false
+                    for j in i + 1..nodes.len() {
+                        let t = nodes[j].text.clone()
+                        if nodes[j].kind == .Simple && (t == "*" || (!t.is_empty() && (is_alpha(t.byte(0)) || t.byte(0) == '\\'))) { type_follows = true }
+                    }
+                    bare = !(complex && not_first) && !type_follows && (i == 0 || (!complex && !starts_with_type))
+                } else if w == .Fun {
+                    bare = true
+                }
+            }
+            n.text = if bare { parent.clone() } else { ":is($parent)" }
+        } else if n.nodes.len() > 0 {
+            n.nodes = put_parent(n.nodes, parent, list, complex, .Some(n.kind), within == .Some(SelKind.Complex) && i > 0)
+        }
+        // `*:hover` means the same as `:hover`
+        let star = n.kind == .Simple && n.text == "*" && i == 0 && nodes.len() > 1 && within == .Some(SelKind.Compound)
+        if star && !nodes[1].text.starts_with("|") { continue }
+        out.push(move n)
+    }
+    out
+}
+
+const PSEUDO_ELEMENTS: str = "::after ::backdrop ::before ::checkmark ::column ::cue ::cue-region ::details-content ::file-selector-button ::first-letter ::first-line ::grammar-error ::highlight ::marker ::part ::picker ::picker-icon ::placeholder ::scroll-button ::scroll-marker ::scroll-marker-group ::search-text ::selection ::slotted ::spelling-error ::target-text ::view-transition ::view-transition-group ::view-transition-group-children ::view-transition-image-pair ::view-transition-new ::view-transition-old :before :after :first-line :first-letter"
+
+priv fn is_pseudo_element(n: Sel) -> bool {
+    if n.kind != .Simple && n.kind != .Fun { return false }
+    let low = std.text.ascii_lower_str(n.text)
+    if low.starts_with("::-") { return true }
+    for p in PSEUDO_ELEMENTS.split(" ") {
+        if p == low { return true }
+    }
+    false
+}
+
+priv fn is_dead(n: Sel) -> bool {
+    match n.kind {
+        .List => n.nodes.len() > 0 && all_dead(n.nodes),
+        .Complex => {
+            for i in 0..n.nodes.len() {
+                if n.nodes[i].kind == .Combinator {
+                    if i == 0 { continue }
+                    if is_pseudo_element(n.nodes[i - 1]) { return true }
+                    if n.nodes[i - 1].kind == .Compound {
+                        for k in n.nodes[i - 1].nodes {
+                            if is_pseudo_element(k) { return true }
+                        }
+                    }
+                } else if is_dead(n.nodes[i]) {
+                    return true
+                }
+            }
+            false
+        }
+        .Compound => {
+            for k in n.nodes {
+                if is_dead(k) { return true }
+            }
+            false
+        }
+        .Fun => (n.text == ":is" || n.text == ":where") && all_dead(n.nodes),
+        _ => false,
+    }
+}
+
+priv fn all_dead(nodes: Vec<Sel>) -> bool {
+    for n in nodes {
+        if !is_dead(n) { return false }
+    }
+    nodes.len() > 0
+}
+
+/// Nothing can follow a pseudo-element with a combinator, so `::selection > p` never matches.
+pub fn never_matches(selector: str) -> bool { all_dead(parse_selector(selector)) }

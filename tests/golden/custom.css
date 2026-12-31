@@ -1,0 +1,25 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss" important;
+/* a comment */
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant hocus { &:hover { @slot; } &:focus { @slot; } }
+@custom-variant wide (@media (width >= 100rem));
+@theme {
+  --color-brand: oklch(70% 0.2 300);
+  --color-brand-soft: color-mix(in oklab, var(--color-brand) 30%, white);
+  --breakpoint-3xl: 120rem;
+  --breakpoint-sm: initial;
+  --font-display: "Satoshi", sans-serif;
+  --text-huge: 9rem;
+  --text-huge--line-height: 1;
+  --animate-wiggle: wiggle 1s ease-in-out infinite;
+  @keyframes wiggle { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+}
+@theme inline { --color-surface: var(--surface); --radius-card: 1.25rem; }
+@utility btn { @apply rounded-card px-4 py-2 font-bold hover:bg-brand/80; color: white; &:active { scale: 0.98; } }
+@utility scroll-hidden { &::-webkit-scrollbar { display: none; } }
+@layer base { h1 { @apply text-2xl font-bold md:text-4xl; } a { color: --alpha(var(--color-brand) / 50%); margin: --spacing(3); } }
+@layer components { .card { background: theme(--color-white); padding: calc(var(--spacing) * 4); @variant dark { background: black; } @variant hocus { outline: 1px solid; } & .title, > p { color: red; } @media (width >= --theme(--breakpoint-md)) { padding: 2rem; } } }
+@source inline("underline p-{1..3} {hover:,}flex");
+@source not inline("p-2");
+.x { width: 1px; .y & { color: blue; } &:hover, &.z { @media print { color: green; } } }

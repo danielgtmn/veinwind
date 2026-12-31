@@ -1,0 +1,279 @@
+/// Classes to rules, and the functions and directives inside stylesheets.
+namespace veinwind
+
+pub struct Ruled { pub node: Node, pub raw: str, order: Vec<u64>, count: u64, variants: Vec<u64> }
+
+pub struct Compiled { pub rules: Vec<Ruled>, pub unknown: Vec<str> }
+
+/// Compiles classes and sorts the rules: variants first, then property, then name.
+pub fn Design.compile(d: Design, classes: Vec<str>, important: bool) -> Compiled {
+    let parsed: Vec<Candidate> = []
+    let unknown: Vec<str> = []
+    let seen: Map<str, u64> = Map.new()
+    let all: Vec<Variant> = []
+    for raw in classes {
+        let cs = d.parse(raw)
+        if cs.is_empty() { unknown.push(raw.clone()) }
+        for c in cs {
+            for v in c.variants {
+                if !seen.contains(v.raw) {
+                    seen.insert(v.raw.clone(), 0)
+                    all.push(v.clone())
+                }
+            }
+        }
+        parsed.append_cloned(cs)
+    }
+    all.sort_by() { (a: Variant, b: Variant) -> Ordering => d.compare_variants(a, b) }
+    let rank: u64 = 0
+    for i in 0..all.len() {
+        if i > 0 && d.compare_variants(all[i - 1], all[i]) != .Equal { rank += 1 }
+        seen.insert(all[i].raw.clone(), rank)
+    }
+
+    let rules: Vec<Ruled> = []
+    let last = ""
+    let last_ok = true
+    for c in parsed {
+        if c.raw != last {
+            if !last_ok { unknown.push(last.clone()) }
+            last = c.raw.clone()
+            last_ok = false
+        }
+        let ranks: Vec<u64> = []
+        for v in c.variants {
+            let r = seen.lookup(v.raw) ?? 0
+            if !ranks.contains(r) { ranks.push(r) }
+        }
+        ranks.sort()
+        ranks.reverse()
+        for node in d.rules_for(c, important) {
+            last_ok = true
+            let (order, count) = d.property_sort(node.inner)
+            rules.push(Ruled { node: node.outer.clone(), raw: c.raw.clone(), order, count, variants: ranks.clone() })
+        }
+    }
+    if !last_ok { unknown.push(last) }
+    rules.sort_by() { (a: Ruled, b: Ruled) -> Ordering => compare_rules(a, b) }
+    Compiled { rules, unknown }
+}
+
+/// Ranks work like bits of a number: the highest one that differs decides.
+priv fn compare_rules(a: Ruled, b: Ruled) -> Ordering {
+    let n = std.num.min(a.variants.len(), b.variants.len())
+    for i in 0..n {
+        if a.variants[i] != b.variants[i] { return a.variants[i].cmp(b.variants[i]) }
+    }
+    if a.variants.len() != b.variants.len() { return a.variants.len().cmp(b.variants.len()) }
+    let i: u64 = 0
+    while i < a.order.len() && i < b.order.len() && a.order[i] == b.order[i] { i += 1 }
+    let x = if i < a.order.len() { a.order[i] } else { std.u64.MAX }
+    let y = if i < b.order.len() { b.order[i] } else { std.u64.MAX }
+    if x != y { return x.cmp(y) }
+    if a.count != b.count { return b.count.cmp(a.count) }
+    compare_names(a.raw, b.raw)
+}
+
+struct Built { outer: Node, inner: Vec<Node> }
+
+priv fn Design.rules_for(d: Design, c: Candidate, important: bool) -> Vec<Built> {
+    let out: Vec<Built> = []
+    for nodes in d.base(c) {
+        let body = nodes.clone()
+        if c.important || (important && d.important) { mark_important(mut body) }
+        let r = rule(".${escape(c.raw)}", body)
+        for v in c.variants {
+            if !d.apply(mut r, v, 0) { return [] }
+        }
+        let ast: Vec<Node> = [r]
+        // an unknown theme value makes the whole class invalid
+        let ok = try { d.functions(mut ast)?; d.at_variants(mut ast)?; true } catch { BadCss { .. } => false }
+        if !ok { return [] }
+        out.push(Built { outer: ast[0].clone(), inner: nodes.clone() })
+    }
+    out
+}
+
+priv fn mark_important(mut nodes: Vec<Node>) {
+    for i in 0..nodes.len() {
+        if nodes[i].kind == .AtRoot { continue }
+        if nodes[i].kind == .Decl { nodes[i].important = true }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        mark_important(mut kids)
+        nodes[i].nodes = kids
+    }
+}
+
+/// Known properties in order, and how many declarations there are. Level by level, like the original.
+priv fn Design.property_sort(d: Design, nodes: Vec<Node>) -> (Vec<u64>, u64) {
+    let order: Vec<u64> = []
+    let count: u64 = 0
+    let fixed = false
+    let level = nodes.clone()
+    while level.len() > 0 {
+        let next: Vec<Node> = []
+        for n in level {
+            if n.kind == .Rule || n.kind == .At { next.append_cloned(n.nodes) }
+            if n.kind != .Decl { continue }
+            count += 1
+            if fixed { continue }
+            if n.name == "--tw-sort" && d.property_rank(n.text) is .Some(r) {
+                if !order.contains(r) { order.push(r) }
+                fixed = true
+                continue
+            }
+            if d.property_rank(n.name) is .Some(r) && !order.contains(r) { order.push(r) }
+        }
+        level = next
+    }
+    order.sort()
+    (order, count)
+}
+
+/// Resolves `--spacing()`, `--alpha()`, `--theme()` and `theme()`.
+pub fn Design.functions(d: Design, mut nodes: Vec<Node>) fails { BadCss } {
+    for i in 0..nodes.len() {
+        let n = nodes[i].kind
+        let conditional = n == .At && (nodes[i].name == "@media" || nodes[i].name == "@custom-media" || nodes[i].name == "@container" || nodes[i].name == "@supports")
+        if (n == .Decl || conditional) && has_byte(nodes[i].text, '(') {
+            let t = nodes[i].text.clone()
+            if t.contains("--alpha(") || t.contains("--spacing(") || t.contains("theme(") {
+                nodes[i].text = show_value(d.call_all(parse_value(t), conditional)?)
+            }
+        }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        d.functions(mut kids)?
+        nodes[i].nodes = kids
+    }
+}
+
+priv fn Design.call_all(d: Design, nodes: Vec<Value>, inline: bool) -> Vec<Value> fails { BadCss } {
+    let out: Vec<Value> = []
+    for n in nodes {
+        if n.kind != .Fun {
+            out.push(n.clone())
+            continue
+        }
+        if n.text == "--alpha" || n.text == "--spacing" || n.text == "--theme" || n.text == "theme" {
+            let args: Vec<str> = []
+            for a in segment(std.text.trim(show_value(n.nodes)), ',') { args.push(std.text.trim(a)) }
+            let result = d.call(n.text, args, inline)?
+            out.append_cloned(d.call_all(parse_value(result), inline)?)
+            continue
+        }
+        out.push(Value { kind: .Fun, text: n.text.clone(), nodes: d.call_all(n.nodes, inline)? })
+    }
+    out
+}
+
+priv fn Design.call(d: Design, name: str, args: Vec<str>, inline: bool) -> str fails { BadCss } {
+    let first = args[0].clone()
+    if name == "--alpha" {
+        let p = segment(first, '/')
+        if p.len() < 2 || args.len() > 1 { fail BadCss { why: "The --alpha(…) function requires a color and an alpha value, e.g.: `--alpha(var(--my-color) / 50%)`" } }
+        return with_alpha(std.text.trim(p[0]), std.text.trim(p[1]))
+    }
+    if name == "--spacing" {
+        if first.is_empty() || args.len() > 1 { fail BadCss { why: "The --spacing(…) function takes exactly one argument" } }
+        let .Some(unit) = d.theme.resolve(.None, "--spacing") else {
+            fail BadCss { why: "The --spacing(…) function requires that the `--spacing` theme variable exists, but it was not found." }
+        }
+        if dimension(first) is .Some(n) {
+            if n == 0.0 { return "0px" }
+            if n == 1.0 { return unit }
+        }
+        return "calc($unit * $first)"
+    }
+    let path = first.clone()
+    let direct = inline || name == "theme"
+    if name == "theme" {
+        path = std.text.trim_matches(path, "\"'")
+    } else if path.ends_with(" inline") {
+        direct = true
+        path = cut(path, 0, path.len() - 7)
+    }
+    let alpha = ""
+    let slash = std.text.rfind(path, "/") ?? path.len()
+    if slash < path.len() {
+        alpha = std.text.trim(cut(path, slash + 1, path.len()))
+        path = std.text.trim(cut(path, 0, slash))
+    }
+    let rest = if args.len() > 1 { std.text.join(args.slice(1, args.len()), ", ") } else { "" }
+    let .Some(v) = d.theme.resolve(.None, path, direct) else {
+        if !rest.is_empty() { return rest }
+        fail BadCss { why: "Could not resolve value for theme function: `theme($path)`" }
+    }
+    if !alpha.is_empty() { v = with_alpha(v, alpha) }
+    if rest.is_empty() || rest == "initial" || name == "theme" { return v }
+    if v == "initial" { return rest }
+    if v.starts_with("var(") || v.starts_with("theme(") || v.starts_with("--theme(") {
+        let ast = parse_value(v)
+        add_fallback(mut ast, rest)
+        return show_value(ast)
+    }
+    v
+}
+
+priv fn add_fallback(mut nodes: Vec<Value>, text: str) {
+    for i in 0..nodes.len() {
+        if nodes[i].kind != .Fun { continue }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        if nodes[i].text == "var" || nodes[i].text == "theme" || nodes[i].text == "--theme" {
+            let last = kids.len() - 1
+            if kids.len() == 1 {
+                kids.push(Value { kind: .Word, text: ", $text" })
+            } else if kids[last].kind == .Word && kids[last].text == "initial" {
+                kids[last].text = text.clone()
+            }
+        }
+        add_fallback(mut kids, text)
+        nodes[i].nodes = kids
+    }
+}
+
+/// Expands `@variant dark { … }`.
+pub fn Design.at_variants(d: Design, mut nodes: Vec<Node>) fails { BadCss } {
+    let out: Vec<Node> = []
+    for n in move std.mem.take(mut nodes) {
+        d.at_variants(mut n.nodes)?
+        if n.kind != .At || n.name != "@variant" {
+            out.push(move n)
+            continue
+        }
+        for group in segment(n.text, ',') {
+            let r = rule("&", n.nodes.clone())
+            let parts = segment(std.text.trim(group), ':')
+            parts.reverse()
+            for name in parts {
+                let ok = if d.parse_variant(std.text.trim(name)) is .Some(v) { d.apply(mut r, v, 0) } else { false }
+                if !ok { fail BadCss { why: "Cannot use `@variant` with unknown variant: $name" } }
+            }
+            out.append_cloned(r.nodes)
+        }
+    }
+    nodes = out
+}
+
+/// Replaces `@apply` with the declarations of its classes.
+pub fn Design.apply_rules(d: Design, mut nodes: Vec<Node>) fails { BadCss } {
+    let out: Vec<Node> = []
+    for n in move std.mem.take(mut nodes) {
+        if n.kind == .At && n.name == "@apply" {
+            let names: Vec<str> = []
+            for w in n.text.split(" ") {
+                if !w.is_empty() && !names.contains(w) { names.push(w.clone()) }
+            }
+            if names.len() > 0 && names[0].starts_with("--") {
+                out.push(move n)
+                continue
+            }
+            let got = d.compile(names, false)
+            if got.unknown.len() > 0 { fail BadCss { why: "Cannot apply unknown utility class `${got.unknown[0]}`" } }
+            for r in got.rules { out.append_cloned(r.node.nodes) }
+            continue
+        }
+        d.apply_rules(mut n.nodes)?
+        out.push(move n)
+    }
+    nodes = out
+}

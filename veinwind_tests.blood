@@ -1,0 +1,63 @@
+namespace veinwind
+
+/// Output without the banner in the first line, that one names the port.
+priv fn built(css: str, names: Vec<str>) -> str needs { std.sys.Fs } fails { BadCss, std.sys.IoError } {
+    let s = read_sheet(css, ".")?
+    let all = s.inline.clone()
+    all.append_cloned(names)
+    let out = print_css(s.build(all), false)
+    cut(out, (out.find("\n") ?? 0) + 1, out.len())
+}
+
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in s.replace("\n", " ").split(" ") {
+        if !w.is_empty() { out.push(w.clone()) }
+    }
+    out
+}
+
+/// The files under tests/golden/*.css come from tailwindcss itself.
+test "matches the original on a sample of every kind of class" {
+    provide { std.sys.SystemFs } {
+        let names = words(std.sys.Fs.read_text("tests/golden/classes.txt")?)
+        assert names.len() > 3000
+        assert built("@import \"tailwindcss\";", names)? == std.sys.Fs.read_text("tests/golden/classes.css")?
+    }
+}
+
+test "matches the original with a custom theme, variants, utilities and @apply" {
+    provide { std.sys.SystemFs } {
+        let names = words(std.sys.Fs.read_text("tests/golden/custom.txt")?)
+        assert built(std.sys.Fs.read_text("tests/golden/custom.css")?, names)? == std.sys.Fs.read_text("tests/golden/custom.out.css")?
+    }
+}
+
+priv fn scanned(s: str, kind: str) -> str {
+    let found: std.OrderedMap<str, bool> = std.OrderedMap.new()
+    scan(std.bytes.of_str(s), kind, mut found)
+    std.text.join(found.keys(), " ")
+}
+
+test "finds class names in markup and code" {
+    assert scanned("<a class=\"p-4 md:hover:w-[calc(100%-1rem)] x\">", "html") == "class p-4 md:hover:w-[calc(100%-1rem)] x"
+    assert scanned("<i class:underline={on}>", "svelte") == "underline"
+    assert scanned("[https://example.com] [mask-type:alpha] [content:'a:b']", "md") == "[mask-type:alpha] [content:'a:b']"
+    assert scanned(".flex { color: var(--color-red-500) }", "css") == "--color-red-500"
+}
+
+test "reports broken stylesheets" {
+    provide { std.sys.SystemFs } {
+        let why = try { built("@theme { color: red }", [])? } catch { BadCss { why } => why, std.sys.IoError { path, .. } => path }
+        assert why.contains("custom properties")
+        why = try { built("a { @apply nope; }", [])? } catch { BadCss { why } => why, std.sys.IoError { path, .. } => path }
+        assert why == "Cannot apply unknown utility class `nope`"
+        why = try { built("a { color: red", [])? } catch { BadCss { why } => why, std.sys.IoError { path, .. } => path }
+        assert why == "Missing closing } at a"
+    }
+}
+
+test "expands braces" {
+    assert std.text.join(expand("p-{1..3}"), " ") == "p-1 p-2 p-3"
+    assert std.text.join(expand("{hover:,}m-{4..0..2}"), " ") == "hover:m-4 m-4 hover:m-2 m-2 hover:m-0 m-0"
+}

@@ -1,0 +1,119 @@
+/// Everything known about one stylesheet: theme, utilities and variants.
+namespace veinwind
+
+pub struct VariantDef {
+    pub kind: VariantKind
+    pub order: u64
+    /// What the variant produces: 0 nothing that can be nested, 1 at-rules, 2 style rules, 3 both.
+    pub gives: u64
+    /// What a compound variant can wrap, same numbers.
+    pub takes: u64
+    /// The rules around `@slot` for static variants.
+    pub body: Vec<Node>
+}
+
+pub struct Design {
+    pub theme: Theme
+    /// Columns of a row in data.blood, by utility name.
+    rows: Map<str, Vec<str>>
+    statics: Map<str, str>
+    pub custom: Map<str, Vec<Node>>
+    pub variants: Map<str, VariantDef>
+    order: Map<str, u64>
+    pub important: bool = false
+}
+
+const SPECIAL: str = "flex scale -scale rotate -rotate transform bg-linear -bg-linear bg-conic -bg-conic bg-radial bg mask font filter backdrop-filter duration text @container start -start end -end max-w-screen flex-shrink flex-grow"
+
+pub fn Design.new(theme: Theme) -> Design {
+    let d = Design { theme: theme.clone(), rows: Map.new(), statics: Map.new(), custom: Map.new(), variants: Map.new(), order: Map.new() }
+    for line in UTILITIES.split("\n") {
+        let cols = line.split("\t")
+        match cols[0] {
+            "S" => d.statics.insert(cols[1].clone(), cols[2].clone()),
+            // values like the `auto` in `z-auto`, only used when nothing else fits
+            "V" | "X" => d.statics.insert("${cols[0]} ${cols[1]}", cols[2].clone()),
+            _ => {
+                if cols[0] == "F" && has_byte(cols[2], 'n') {
+                    let neg = cols.clone()
+                    neg[0] = "N"
+                    d.rows.insert("-${cols[1]}", neg)
+                }
+                d.rows.insert(cols[1].clone(), cols.clone())
+            }
+        }
+    }
+    for name in SPECIAL.split(" ") { d.rows.insert(name.clone(), ["special"]) }
+    let i: u64 = 0
+    for p in PROPERTY_ORDER.split(" ") {
+        d.order.insert(p.clone(), i)
+        i += 1
+    }
+    let min_order: u64 = 0
+    for line in VARIANTS.split("\n") {
+        let c = line.split("\t")
+        let kind: VariantKind = if c[1] == "s" { .Static } else if c[1] == "f" { .Functional } else { .Compound }
+        let order = std.num.parse_u64(c[2]) ?? 0
+        if c[0] == "min" { min_order = order }
+        d.variants.insert(c[0].clone(), VariantDef { kind, order, gives: std.num.parse_u64(c[3]) ?? 0, takes: std.num.parse_u64(c[4]) ?? 0, body: template(c[5]) })
+    }
+    for key in theme.values.keys() {
+        if !key.starts_with("--breakpoint-") { continue }
+        let width = theme.get(key) ?? ""
+        let name = cut(key, 13, key.len())
+        d.variants.insert(name, VariantDef { kind: .Static, order: min_order, gives: 1, takes: 0, body: [rule("@media (width >= $width)", [rule("@slot", [])])] })
+    }
+    d
+}
+
+pub fn Design.has_static(d: Design, name: str) -> bool { d.statics.contains(name) || d.custom.contains(name) || name == "container" }
+pub fn Design.has_functional(d: Design, name: str) -> bool { d.rows.contains(name) }
+
+/// Adds or replaces a variant. A replaced one keeps its place in the order.
+pub fn Design.add_variant(mut d: Design, name: str, body: Vec<Node>) {
+    let order: u64 = 1000 + d.variants.len()
+    if d.variants.lookup(name) is .Some(old) { order = old.order }
+    let preludes: Vec<str> = []
+    collect_preludes(body, mut preludes)
+    d.variants.insert(name.clone(), VariantDef { kind: .Static, order, gives: gives_for(preludes), takes: 0, body: body.clone() })
+}
+
+priv fn collect_preludes(nodes: Vec<Node>, mut out: Vec<str>) {
+    for n in nodes {
+        if n.name == "@slot" { continue }
+        if n.kind == .Rule { out.push(n.name.clone()) }
+        if n.kind == .At { out.push("${n.name} ${n.text}") }
+        collect_preludes(n.nodes, mut out)
+    }
+}
+
+priv fn gives_for(preludes: Vec<str>) -> u64 {
+    let at = false
+    let style = false
+    for p in preludes {
+        if p.starts_with("@") {
+            if !p.starts_with("@media") && !p.starts_with("@supports") && !p.starts_with("@container") { return 0 }
+            at = true
+        } else {
+            if p.contains("::") { return 0 }
+            style = true
+        }
+    }
+    (if at { 1u64 } else { 0u64 }) + (if style { 2u64 } else { 0u64 })
+}
+
+pub fn Design.can_compound(d: Design, def: VariantDef, inner: Variant) -> bool {
+    let gives = if inner.kind == .Arbitrary {
+        gives_for([inner.root.clone()])
+    } else if d.variants.lookup(inner.root) is .Some(i) {
+        i.gives
+    } else {
+        0
+    }
+    (gives & def.takes) != 0
+}
+
+pub fn Design.property_rank(d: Design, name: str) -> Option<u64> { d.order.lookup(name) }
+
+pub fn Design.row(d: Design, name: str) -> Vec<str> { d.rows.lookup(name) ?? [] }
+pub fn Design.fixed(d: Design, name: str) -> Option<str> { d.statics.lookup(name) }

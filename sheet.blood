@@ -1,0 +1,362 @@
+/// Reads a stylesheet with its imports and directives and builds the output.
+namespace veinwind
+
+pub struct Source { pub path: str, pub negated: bool }
+
+pub struct Sheet {
+    pub design: Design
+    pub ast: Vec<Node>
+    pub sources: Vec<Source>
+    /// False for `source(none)`.
+    pub scan_base: bool
+    pub base: str
+    /// Classes from `@source inline(…)`.
+    pub inline: Vec<str>
+    pub ignored: Vec<str>
+}
+
+struct Reader {
+    theme: Theme
+    variants: Vec<Node>
+    utilities: Vec<Node>
+    sources: Vec<Source>
+    inline: Vec<str>
+    ignored: Vec<str>
+    important: bool
+    scan_base: bool
+    base: str
+    has_theme: bool
+    has_utilities: bool
+}
+
+@derive(Copy)
+struct Place { reference: bool = false, nested: bool = false }
+
+pub fn read_sheet(css: str, base: str) -> Sheet needs { std.sys.Fs } fails { BadCss, std.sys.IoError } {
+    let r = Reader { theme: Theme.new(), variants: [], utilities: [], sources: [], inline: [], ignored: [], important: false, scan_base: true, base: base.clone(), has_theme: false, has_utilities: false }
+    let ast = r.collect(imports(parse_css(css)?, base, 0)?, Place {})?
+    let d = Design.new(r.theme)
+    d.important = r.important
+    for v in r.variants { register_variant(mut d, v)? }
+    for u in r.utilities {
+        if u.text.ends_with("-*") { fail BadCss { why: "`@utility ${u.text}` takes a value, which veinwind doesn't support yet" } }
+        let nodes = u.nodes.clone()
+        d.at_variants(mut nodes)?
+        d.custom.insert(unescape(u.text), at_root_keyframes(nodes))
+    }
+    // utilities may use each other, a few rounds settle any order
+    for _ in 0..8 {
+        let left = false
+        for name in d.custom.keys() {
+            let nodes = d.custom.lookup(name) ?? []
+            if !uses_apply(nodes) { continue }
+            left = true
+            d.apply_rules(mut nodes)?
+            d.custom.insert(name.clone(), nodes)
+        }
+        if !left { break }
+    }
+
+    let vars: Vec<Node> = []
+    for key in d.theme.values.keys() {
+        if d.theme.values.get_cloned(key) is .Some(v) && !v.flags.reference { vars.push(decl(escape(d.theme.printed_name(key)), v.text)) }
+    }
+    ast = put_theme(ast, vars)
+    if r.has_theme {
+        for k in d.theme.keyframes { ast.push(Node { kind: .Theme, name: "", nodes: [Node { kind: .AtRoot, name: "", nodes: [k.clone()] }] }) }
+    }
+    d.at_variants(mut ast)?
+    d.functions(mut ast)?
+    d.apply_rules(mut ast)?
+    Sheet { design: d, ast, sources: r.sources.clone(), scan_base: r.scan_base, base: r.base.clone(), inline: r.inline.clone(), ignored: r.ignored.clone() }
+}
+
+priv fn uses_apply(nodes: Vec<Node>) -> bool {
+    for n in nodes {
+        if n.name == "@apply" || uses_apply(n.nodes) { return true }
+    }
+    false
+}
+
+priv fn at_root_keyframes(nodes: Vec<Node>) -> Vec<Node> { fill_slots(nodes, []) }
+
+/// The finished CSS for the classes found. `names` may include variables like `--color-red-500`.
+pub fn Sheet.build(s: Sheet, names: Vec<str>) -> Vec<Node> {
+    let classes: Vec<str> = []
+    let vars: Vec<str> = []
+    for n in names {
+        if s.ignored.contains(n) { continue }
+        if n.starts_with("--") { vars.push(n.clone()) } else { classes.push(n.clone()) }
+    }
+    let rules: Vec<Node> = []
+    let got = s.design.compile(classes, true)
+    for r in got.rules { rules.push(r.node.clone()) }
+    let ast: Vec<Node> = [Node { kind: .Comment, name: "", text: "! tailwindcss v$TW_VERSION (veinwind) | MIT License | https://tailwindcss.com " }]
+    ast.append_cloned(put_utilities(s.ast, rules))
+    s.design.optimize(ast, vars)
+}
+
+priv fn put_utilities(nodes: Vec<Node>, rules: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in nodes {
+        if n.kind == .At && n.name == "@tailwind" {
+            out.append_cloned(rules)
+        } else {
+            out.push(Node { nodes: put_utilities(n.nodes, rules), ..n.clone() })
+        }
+    }
+    out
+}
+
+priv fn put_theme(nodes: Vec<Node>, vars: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in nodes {
+        if n.kind == .Theme {
+            out.push(rule(":root, :host", [Node { kind: .Theme, name: "", nodes: vars.clone() }]))
+        } else {
+            out.push(Node { nodes: put_theme(n.nodes, vars), ..n.clone() })
+        }
+    }
+    out
+}
+
+priv fn unquote(s: str) -> str { std.text.trim_matches(std.text.trim(s), "\"'") }
+
+/// Inlines `@import` and `@reference`. Web addresses stay as they are.
+priv fn imports(nodes: Vec<Node>, base: str, depth: u64) -> Vec<Node> needs { std.sys.Fs } fails { BadCss, std.sys.IoError } {
+    if depth > 100 { fail BadCss { why: "Too many nested imports in $base" } }
+    let out: Vec<Node> = []
+    for n in nodes {
+        if n.kind != .At || (n.name != "@import" && n.name != "@reference") {
+            out.push(Node { nodes: imports(n.nodes, base, depth)?, ..n.clone() })
+            continue
+        }
+        let parts = parse_value(n.text)
+        let uri = if parts.len() > 0 && parts[0].kind == .Word { parts[0].text.clone() } else { "" }
+        let name = unquote(uri)
+        if (!uri.starts_with("\"") && !uri.starts_with("'")) || name.starts_with("http://") || name.starts_with("https://") || name.starts_with("data:") {
+            out.push(n.clone())
+            continue
+        }
+        let inner: Vec<Node> = []
+        let builtin = match name {
+            "tailwindcss" | "tailwindcss/index" | "tailwindcss/index.css" => INDEX_CSS,
+            "tailwindcss/theme" | "tailwindcss/theme.css" => THEME_CSS,
+            "tailwindcss/preflight" | "tailwindcss/preflight.css" => PREFLIGHT_CSS,
+            "tailwindcss/utilities" | "tailwindcss/utilities.css" => "@tailwind utilities;",
+            _ => "",
+        }
+        if !builtin.is_empty() {
+            inner = imports(parse_css(builtin)?, base, depth + 1)?
+        } else {
+            let path = std.path.normalize(std.path.join(base, name))
+            let css = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail BadCss { why: "$path is not UTF-8 text" }, _ => fail BadCss { why: "Can't read the imported file $path" } }
+            inner = imports(parse_css(css)?, std.path.parent(path) ?? ".", depth + 1)?
+        }
+        let rest: Vec<Value> = []
+        let layer: Option<str> = .None
+        let supports = ""
+        for i in 1..parts.len() {
+            let v = parts[i].clone()
+            if rest.is_empty() && v.kind == .Sep { continue }
+            if rest.is_empty() && v.text == "layer" {
+                layer = .Some(show_value(v.nodes))
+            } else if rest.is_empty() && v.kind == .Fun && v.text == "supports" {
+                supports = show_value(v.nodes)
+            } else {
+                rest.push(v)
+            }
+        }
+        if layer is .Some(l) { inner = [Node { kind: .At, name: "@layer", text: l, nodes: inner }] }
+        let media = if n.name == "@reference" { "reference" } else { show_value(rest) }
+        if !media.is_empty() { inner = [Node { kind: .At, name: "@media", text: media, nodes: inner }] }
+        if !supports.is_empty() { inner = [Node { kind: .At, name: "@supports", text: if supports.starts_with("(") { supports } else { "($supports)" }, nodes: inner }] }
+        out.append_cloned(inner)
+    }
+    out
+}
+
+/// Appends to the parameters of every rule called `name`.
+priv fn extend(mut nodes: Vec<Node>, name: str, more: str) {
+    for i in 0..nodes.len() {
+        if nodes[i].kind == .At && nodes[i].name == name { nodes[i].text = std.text.trim("${nodes[i].text} $more") }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        extend(mut kids, name, more)
+        nodes[i].nodes = kids
+    }
+}
+
+/// Takes the directives out of the tree and remembers them.
+priv fn Reader.collect(mut r: Reader, nodes: Vec<Node>, at: Place) -> Vec<Node> fails { BadCss } {
+    let out: Vec<Node> = []
+    for n in nodes {
+        if n.kind != .At {
+            out.push(Node { nodes: r.collect(n.nodes, Place { nested: at.nested || n.kind == .Rule, ..at })?, ..n.clone() })
+            continue
+        }
+        match n.name {
+            "@tailwind" => {
+                if at.reference || r.has_utilities || !n.text.starts_with("utilities") { continue }
+                r.has_utilities = true
+                for p in segment(n.text, ' ') {
+                    if !p.starts_with("source(") { continue }
+                    let path = cut(p, 7, p.len() - 1)
+                    if path == "none" { r.scan_base = false } else { r.base = std.path.normalize(std.path.join(r.base, unquote(path))) }
+                }
+                out.push(n.clone())
+            }
+            "@utility" => {
+                if at.nested { fail BadCss { why: "`@utility` cannot be nested." } }
+                if n.nodes.is_empty() { fail BadCss { why: "`@utility ${n.text}` is empty. Utilities should include at least one property." } }
+                r.utilities.push(n.clone())
+            }
+            "@custom-variant" => {
+                if at.nested { fail BadCss { why: "`@custom-variant` cannot be nested." } }
+                r.variants.push(n.clone())
+            }
+            "@source" => r.source(n.text)?,
+            "@plugin" | "@config" => fail BadCss { why: "`${n.name}` runs JavaScript, which veinwind can't do" },
+            "@theme" => {
+                r.read_theme(n, at.reference)?
+                if !r.has_theme {
+                    r.has_theme = true
+                    out.push(Node { kind: .Theme, name: "" })
+                }
+            }
+            "@media" => {
+                let kids = n.nodes.clone()
+                let keep: Vec<str> = []
+                let inside = at
+                for p in segment(n.text, ' ') {
+                    if p.starts_with("theme(") {
+                        extend(mut kids, "@theme", cut(p, 6, p.len() - 1))
+                    } else if p.starts_with("prefix(") {
+                        extend(mut kids, "@theme", p)
+                    } else if p.starts_with("source(") {
+                        extend(mut kids, "@tailwind", p)
+                    } else if p == "important" {
+                        r.important = true
+                    } else if p == "reference" {
+                        inside.reference = true
+                    } else {
+                        keep.push(p.clone())
+                    }
+                }
+                let got = r.collect(kids, inside)?
+                if inside.reference && !at.reference { got = [Node { kind: .Reference, name: "", nodes: got }] }
+                if keep.is_empty() { out.append_cloned(got) } else { out.push(Node { kind: .At, name: "@media", text: std.text.join(keep, " "), nodes: got }) }
+            }
+            _ => out.push(Node { nodes: r.collect(n.nodes, at)?, ..n.clone() }),
+        }
+    }
+    out
+}
+
+priv fn Reader.source(mut r: Reader, params: str) fails { BadCss } {
+    let p = params.clone()
+    let negated = p.starts_with("not ")
+    if negated { p = std.text.trim(cut(p, 4, p.len())) }
+    if p.starts_with("inline(") {
+        for word in segment(unquote(cut(p, 7, p.len() - 1)), ' ') {
+            for name in expand(word) {
+                if negated { r.ignored.push(name.clone()) } else { r.inline.push(name.clone()) }
+            }
+        }
+        return
+    }
+    if !p.starts_with("\"") && !p.starts_with("'") { fail BadCss { why: "`@source` paths must be quoted." } }
+    r.sources.push(Source { path: unquote(p), negated })
+}
+
+/// `p-{1..3}` and `{hover:,}flex` as in a shell.
+pub fn expand(s: str) -> Vec<str> {
+    let open = s.find("{") ?? s.len()
+    if open == s.len() { return [s.clone()] }
+    let depth: u64 = 0
+    let close = s.len()
+    for i in open..s.len() {
+        if s.byte(i) == '{' { depth += 1 }
+        if s.byte(i) == '}' {
+            depth -= 1
+            if depth == 0 {
+                close = i
+                break
+            }
+        }
+    }
+    if close == s.len() { return [s.clone()] }
+    let body = cut(s, open + 1, close)
+    let options: Vec<str> = []
+    let range = body.split("..")
+    if range.len() >= 2 && is_int(range[0]) && is_int(range[1]) {
+        let a = std.num.parse_u64(range[0]) ?? 0
+        let z = std.num.parse_u64(range[1]) ?? 0
+        let step = if range.len() > 2 { std.num.max(std.num.parse_u64(range[2]) ?? 1, 1) } else { 1u64 }
+        let up = a <= z
+        let x = a
+        while (up && x <= z) || (!up && x >= z) {
+            options.push("$x")
+            if !up && x < step { break }
+            x = if up { x + step } else { x - step }
+        }
+    } else {
+        for part in segment(body, ',') { options.append_cloned(expand(part)) }
+    }
+    let out: Vec<str> = []
+    for tail in expand(cut(s, close + 1, s.len())) {
+        for o in options { out.push("${cut(s, 0, open)}$o$tail") }
+    }
+    out
+}
+
+priv fn Reader.read_theme(mut r: Reader, n: Node, reference: bool) fails { BadCss } {
+    let flags = ThemeFlags { reference }
+    for o in segment(n.text, ' ') {
+        if o == "inline" { flags.inline = true }
+        if o == "reference" { flags.reference = true }
+        if o == "default" { flags.fallback = true }
+        if o == "static" { flags.always = true }
+        if o.starts_with("prefix(") {
+            let p = cut(o, 7, o.len() - 1)
+            for i in 0..p.len() {
+                if !is_lower(p.byte(i)) { fail BadCss { why: "The prefix \"$p\" is invalid. Prefixes must be lowercase ASCII letters (a-z) only." } }
+            }
+            r.theme.prefix = p
+        }
+    }
+    for k in n.nodes {
+        if k.kind == .Comment { continue }
+        if k.kind == .At && k.name == "@keyframes" {
+            r.theme.keyframes.push(k.clone())
+        } else if k.kind == .Decl && k.name.starts_with("--") {
+            r.theme.add(unescape(k.name), k.text, flags)?
+        } else {
+            fail BadCss { why: "`@theme` blocks must only contain custom properties or `@keyframes`, found `${k.name}`" }
+        }
+    }
+}
+
+priv fn register_variant(mut d: Design, n: Node) fails { BadCss } {
+    let parts = segment(n.text, ' ')
+    let name = parts[0].clone()
+    let slot = rule("@slot", [])
+    if n.nodes.len() > 0 {
+        let body = n.nodes.clone()
+        d.at_variants(mut body)?
+        d.add_variant(name, body)
+        return
+    }
+    let sel = std.text.trim(cut(n.text, name.len(), n.text.len()))
+    if sel.len() < 3 || !sel.starts_with("(") { fail BadCss { why: "`@custom-variant $name` has no selector or body." } }
+    let body: Vec<Node> = []
+    let styles: Vec<str> = []
+    let ats: Vec<str> = []
+    for s in segment(cut(sel, 1, sel.len() - 1), ',') {
+        let t = std.text.trim(s)
+        if t.is_empty() { fail BadCss { why: "`@custom-variant $name $sel` selector is invalid." } }
+        if t.starts_with("@") { ats.push(t) } else { styles.push(t) }
+    }
+    if styles.len() > 0 { body.push(rule(std.text.join(styles, ", "), [slot.clone()])) }
+    for a in ats { body.push(rule(a, [slot.clone()])) }
+    d.add_variant(name, body)
+}

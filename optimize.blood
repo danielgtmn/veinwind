@@ -1,0 +1,428 @@
+/// Cleans up the finished tree: drops unused theme variables, adds fallbacks for older browsers
+/// and flattens nested rules.
+namespace veinwind
+
+@derive(Copy)
+struct Within { theme: bool = false, keyframes: bool = false, has_mix: bool = false }
+
+struct Pass {
+    roots: Vec<Node>
+    properties: Map<str, bool>
+    used: Map<str, bool>
+    /// Theme variables that mention the key.
+    users: Map<str, Vec<str>>
+    animations: Map<str, bool>
+    fallback_root: Vec<Node>
+    fallback_all: Vec<Node>
+}
+
+const EMPTY_OK: str = "@layer @charset @custom-media @namespace @import @apply"
+
+priv fn word_in(list: str, w: str) -> bool {
+    for x in list.split(" ") {
+        if x == w { return true }
+    }
+    false
+}
+
+pub fn Design.optimize(d: Design, ast: Vec<Node>, used: Vec<str>) -> Vec<Node> {
+    let p = Pass { roots: [], properties: Map.new(), used: Map.new(), users: Map.new(), animations: Map.new(), fallback_root: [], fallback_all: [] }
+    for name in used { p.used.insert(unescape(name), true) }
+    let out: Vec<Node> = []
+    for n in ast { d.visit(mut p, n, mut out, Within {}, 0) }
+
+    // decide about theme variables once everything has been seen
+    for key in d.theme.values.keys() {
+        let name = d.theme.printed_name(key)
+        if key.starts_with("--animate-") && d.is_used(p, name) {
+            for a in animation_names(d.theme.get(key) ?? "") { p.animations.insert(a.clone(), true) }
+        }
+    }
+    out = d.settle_theme(p, out)
+    for n in p.roots {
+        // `important` marks keyframes that came from the theme
+        if n.kind == .At && n.name == "@keyframes" && n.important && !p.animations.contains(n.text) { continue }
+        out.push(Node { important: false, ..n.clone() })
+    }
+
+    let blocks: Vec<Node> = []
+    if p.fallback_root.len() > 0 { blocks.push(rule(":root, :host", p.fallback_root.clone())) }
+    if p.fallback_all.len() > 0 { blocks.push(rule("*, ::before, ::after, ::backdrop", p.fallback_all.clone())) }
+    if blocks.len() > 0 {
+        let at: u64 = 0
+        while at < out.len() && (out[at].kind == .Comment || out[at].name == "@charset" || out[at].name == "@import") { at += 1 }
+        out.insert(at, rule("@layer properties", [])) catch { _ => {} }
+        out.push(rule("@layer properties", [rule("@supports ((-webkit-hyphens: none) and (not (margin-trim: block))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b))))", blocks)]))
+    }
+    flatten(out)
+}
+
+priv fn animation_names(s: str) -> Vec<str> { s.replace(",", " ").split(" ") }
+
+priv fn Design.visit(d: Design, mut p: Pass, n: Node, mut out: Vec<Node>, w: Within, depth: u64) {
+    match n.kind {
+        .Comment | .Var => out.push(n.clone()),
+        .Reference => {}
+        .Theme => {
+            for k in n.nodes { d.visit(mut p, k, mut out, Within { theme: true, ..w }, depth) }
+        }
+        .AtRoot => {
+            for k in n.nodes {
+                let top: Vec<Node> = []
+                d.visit(mut p, k, mut top, w, 0)
+                p.roots.append_cloned(top)
+            }
+        }
+        .Decl => d.visit_decl(mut p, n, mut out, w),
+        .Rule => {
+            let kids: Vec<Node> = []
+            for k in n.nodes { d.visit(mut p, k, mut kids, w, depth + 1) }
+            if kids.len() > 0 { out.push(Node { kind: .Rule, name: n.name.clone(), nodes: kids }) }
+        }
+        .At => {
+            if n.name == "@property" && depth == 0 {
+                if p.properties.contains(n.text) { return }
+                p.properties.insert(n.text.clone(), true)
+                let initial = "initial"
+                let inherits = false
+                for k in n.nodes {
+                    if k.name == "initial-value" { initial = k.text.clone() }
+                    if k.name == "inherits" { inherits = k.text == "true" }
+                }
+                let f = decl(n.text, initial)
+                if inherits { p.fallback_root.push(f) } else { p.fallback_all.push(f) }
+                out.push(n.clone())
+                return
+            }
+            let inside = w
+            if n.name == "@keyframes" { inside.keyframes = true }
+            if n.name == "@supports" && n.text.contains("color-mix(") { inside.has_mix = true }
+            let kids: Vec<Node> = []
+            for k in n.nodes { d.visit(mut p, k, mut kids, inside, depth + 1) }
+            if kids.is_empty() && !word_in(EMPTY_OK, n.name) { return }
+            out.push(Node { kind: .At, name: n.name.clone(), text: n.text.clone(), important: n.name == "@keyframes" && w.theme, nodes: kids })
+        }
+    }
+}
+
+priv fn Design.visit_decl(d: Design, mut p: Pass, n: Node, mut out: Vec<Node>, w: Within) {
+    if n.name == "--tw-sort" { return }
+    let variable = w.theme && n.name.starts_with("--")
+    if variable && n.text == "initial" { return }
+    if n.text.contains("var(") {
+        let names: Vec<str> = []
+        used_variables(parse_value(n.text), false, mut names)
+        for name in names {
+            if variable {
+                let users = p.users.lookup(name) ?? []
+                users.push(n.name.clone())
+                p.users.insert(name.clone(), users)
+            } else {
+                p.used.insert(unescape(name), true)
+            }
+        }
+    }
+    if n.name == "animation" {
+        for a in animation_names(n.text) { p.animations.insert(a.clone(), true) }
+    }
+    if variable && !w.keyframes {
+        out.push(Node { kind: .Var, name: n.name.clone(), text: n.text.clone() })
+        return
+    }
+    if w.keyframes || w.has_mix { out.push(n.clone()) } else { d.push_mixed(n, mut out) }
+}
+
+priv fn used_variables(nodes: Vec<Value>, inside: bool, mut out: Vec<str>) {
+    for n in nodes {
+        if n.kind == .Fun { used_variables(n.nodes, inside || n.text == "var", mut out) }
+        if inside && n.kind == .Word && n.text.starts_with("--") { out.push(n.text.clone()) }
+    }
+}
+
+priv fn Design.is_used(d: Design, p: Pass, name: str) -> bool {
+    let seen: Vec<str> = []
+    d.is_used_from(p, name, mut seen)
+}
+
+priv fn Design.is_used_from(d: Design, p: Pass, name: str, mut seen: Vec<str>) -> bool {
+    if seen.contains(name) { return true }
+    seen.push(name.clone())
+    let key = unescape(name)
+    if p.used.contains(key) { return true }
+    if d.theme.values.get_cloned(d.theme.key_of(key)) is .Some(v) && v.flags.always { return true }
+    for u in p.users.lookup(name) ?? [] {
+        if d.is_used_from(p, u, mut seen) { return true }
+    }
+    false
+}
+
+priv fn Design.settle_theme(d: Design, p: Pass, nodes: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in nodes {
+        if n.kind == .Var {
+            if d.is_used(p, n.name) { d.push_mixed(Node { kind: .Decl, ..n.clone() }, mut out) }
+            continue
+        }
+        if n.nodes.is_empty() {
+            out.push(n.clone())
+            continue
+        }
+        let kids = d.settle_theme(p, n.nodes)
+        if kids.is_empty() && (n.kind == .Rule || n.kind == .At) { continue }
+        out.push(Node { nodes: kids, ..n.clone() })
+    }
+    out
+}
+
+/// Browsers without `color-mix()` get a plain color first.
+priv fn Design.push_mixed(d: Design, n: Node, mut out: Vec<Node>) {
+    if n.text.contains("color-mix(") {
+        let ast = parse_value(n.text)
+        let needed = false
+        d.unmix(mut ast, mut needed)
+        if needed {
+            out.push(Node { text: show_value(ast), ..n.clone() })
+            out.push(rule("@supports (color: color-mix(in lab, red, red))", [n.clone()]))
+            return
+        }
+    }
+    out.push(n.clone())
+}
+
+struct Mix { unknown: bool, current: bool }
+
+priv fn Design.unmix(d: Design, mut nodes: Vec<Value>, mut needed: bool) {
+    for i in 0..nodes.len() {
+        if nodes[i].kind != .Fun { continue }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        let start = std.text.trim(show_value(kids))
+        if nodes[i].text != "color-mix" || !start.starts_with("in ") {
+            d.unmix(mut kids, mut needed)
+            nodes[i].nodes = kids
+            continue
+        }
+        let m = Mix { unknown: false, current: false }
+        d.inline_colors(mut kids, mut m, mut needed)
+        if m.unknown || m.current {
+            let first: Option<Value> = .None
+            for j in 0..kids.len() {
+                if kids[j].kind == .Sep && has_byte(kids[j].text, ',') && j + 1 < kids.len() {
+                    first = .Some(kids[j + 1].clone())
+                    break
+                }
+            }
+            if first is .Some(v) {
+                let inner: Vec<Value> = [v]
+                d.unmix(mut inner, mut needed)
+                nodes[i] = inner[0].clone()
+                continue
+            }
+        } else if needed {
+            let at: u64 = if kids[0].kind == .Sep { 1 } else { 0 }
+            if at + 2 < kids.len() {
+                let space = kids[at + 2].text.clone()
+                if space == "oklab" || space == "oklch" || space == "lab" || space == "lch" { kids[at + 2].text = "srgb" }
+            }
+        }
+        nodes[i].nodes = kids
+    }
+}
+
+priv fn Design.inline_colors(d: Design, mut nodes: Vec<Value>, mut m: Mix, mut needed: bool) {
+    for i in 0..nodes.len() {
+        if nodes[i].kind == .Word && std.text.ascii_lower_str(nodes[i].text) == "currentcolor" {
+            m.current = true
+            needed = true
+            continue
+        }
+        if nodes[i].kind != .Fun { continue }
+        let found: Option<str> = .None
+        let cur = nodes[i].clone()
+        let seen: Vec<str> = []
+        while cur.kind == .Fun && cur.text == "var" && cur.nodes.len() > 0 && cur.nodes[0].kind == .Word {
+            let name = cur.nodes[0].text.clone()
+            if seen.contains(name) {
+                m.unknown = true
+                found = .None
+                break
+            }
+            seen.push(name.clone())
+            needed = true
+            let v = d.theme.get(name) ?? ""
+            if v.is_empty() {
+                m.unknown = true
+                found = .None
+                break
+            }
+            if std.text.ascii_lower_str(v) == "currentcolor" {
+                m.current = true
+                found = .None
+                break
+            }
+            found = .Some(v.clone())
+            if !v.starts_with("var(") { break }
+            let next = parse_value(v)
+            cur = next[0].clone()
+        }
+        if found is .Some(v) {
+            nodes[i] = Value { kind: .Word, text: v }
+            continue
+        }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        d.inline_colors(mut kids, mut m, mut needed)
+        nodes[i].nodes = kids
+    }
+}
+
+struct Prelude { name: str, text: str }
+
+struct Flat {
+    out: Vec<Node>
+    selectors: Vec<str>
+    dead: Vec<bool>
+    ats: Vec<Prelude>
+    /// Declarations collected for the current selector and at-rules.
+    open: Vec<Node>
+}
+
+const HOISTED: str = "@container @layer @media @page @scope @starting-style @supports @view-transition"
+
+/// Pulls nested at-rules outside and joins nested selectors with their parents.
+pub fn flatten(ast: Vec<Node>) -> Vec<Node> {
+    let f = Flat { out: [], selectors: [], dead: [], ats: [], open: [] }
+    for n in ast { f.walk(n) }
+    f.flush()
+    std.mem.take(mut f.out)
+}
+
+priv fn Flat.is_dead(f: Flat) -> bool { f.dead.len() > 0 && f.dead[f.dead.len() - 1] }
+
+priv fn Flat.emit(mut f: Flat, n: Node) {
+    if f.open.is_empty() && f.selectors.is_empty() && f.ats.is_empty() {
+        if n.kind == .At && n.nodes.is_empty() && f.out.len() > 0 {
+            let last = f.out.len() - 1
+            if f.out[last].kind == .At && f.out[last].nodes.is_empty() && f.out[last].name == n.name && f.out[last].text == n.text { return }
+        }
+        f.out.push(n.clone())
+        return
+    }
+    f.open.push(n.clone())
+}
+
+priv fn Flat.flush(mut f: Flat) {
+    if f.open.is_empty() { return }
+    let nodes = std.mem.take(mut f.open)
+    let selector = if f.selectors.len() > 0 { f.selectors[f.selectors.len() - 1].clone() } else { "" }
+    let out = std.mem.take(mut f.out)
+    place(mut out, f.ats, 0, selector, nodes)
+    f.out = out
+}
+
+/// Adds rules to the last at-rule or rule when it is the same one.
+priv fn place(mut out: Vec<Node>, ats: Vec<Prelude>, at: u64, selector: str, nodes: Vec<Node>) {
+    let last = if out.len() > 0 { out.len() - 1 } else { 0 }
+    if at < ats.len() {
+        if out.len() > 0 && out[last].kind == .At && out[last].name == ats[at].name && out[last].text == ats[at].text {
+            let kids = std.mem.take(mut out[last].nodes)
+            place(mut kids, ats, at + 1, selector, nodes)
+            out[last].nodes = kids
+            return
+        }
+        let kids: Vec<Node> = []
+        place(mut kids, ats, at + 1, selector, nodes)
+        out.push(Node { kind: .At, name: ats[at].name.clone(), text: ats[at].text.clone(), nodes: kids })
+        return
+    }
+    if selector.is_empty() {
+        out.append_cloned(nodes)
+        return
+    }
+    if out.len() > 0 && out[last].kind == .Rule && out[last].name == selector {
+        let all = std.mem.take(mut out[last].nodes)
+        all.append_cloned(nodes)
+        out[last].nodes = without_repeats(all)
+        return
+    }
+    out.push(Node { kind: .Rule, name: selector.clone(), nodes: without_repeats(nodes) })
+}
+
+priv fn without_repeats(nodes: Vec<Node>) -> Vec<Node> {
+    let seen: Map<str, bool> = Map.new()
+    let out: Vec<Node> = []
+    let i = nodes.len()
+    while i > 0 {
+        i -= 1
+        if nodes[i].kind == .Decl {
+            let id = "${nodes[i].name}\0${nodes[i].text}\0${nodes[i].important}"
+            if seen.contains(id) { continue }
+            seen.insert(id, true)
+        }
+        out.push(nodes[i].clone())
+    }
+    out.reverse()
+    out
+}
+
+priv fn Flat.walk(mut f: Flat, n: Node) {
+    if n.kind == .Decl || n.kind == .Comment {
+        if !f.is_dead() { f.emit(n) }
+        return
+    }
+    f.flush()
+    if n.kind == .At {
+        if f.is_dead() {
+            if n.name == "@layer" && n.nodes.is_empty() {
+                let held = std.mem.take(mut f.selectors)
+                f.emit(n)
+                f.flush()
+                f.selectors = held
+                return
+            }
+            if n.nodes.is_empty() || !word_in(HOISTED, n.name) { return }
+        }
+        let droppable = word_in(HOISTED, n.name) && n.name != "@layer"
+        if (n.nodes.is_empty() && !droppable) || !word_in(HOISTED, n.name) {
+            f.emit(n)
+            return
+        }
+        f.ats.push(Prelude { name: n.name.clone(), text: n.text.clone() })
+        for k in n.nodes { f.walk(k) }
+        f.flush()
+        f.ats.truncate(f.ats.len() - 1)
+        return
+    }
+    if n.kind != .Rule { return }
+    let depth = f.selectors.len()
+    if depth == 0 {
+        f.selectors.push(replace_amp(n.name, ":scope"))
+        f.dead.push(false)
+    } else {
+        if n.name == "&" {
+            for k in n.nodes { f.walk(k) }
+            return
+        }
+        let parent = f.selectors[depth - 1].clone()
+        let all: Vec<str> = []
+        let live: Vec<str> = []
+        for part in segment(n.name, ',') {
+            let s = nest(part, parent)
+            if !never_matches(s) { live.push(s.clone()) }
+            all.push(s)
+        }
+        f.dead.push(live.is_empty())
+        f.selectors.push(std.text.join(if live.is_empty() { all } else { live }, ", "))
+    }
+    let has_decl = false
+    for k in n.nodes {
+        if k.kind == .Decl { has_decl = true }
+    }
+    if has_decl && !f.is_dead() {
+        // a rule with declarations of its own keeps the rest nested, that's shorter
+        for k in n.nodes { f.emit(k) }
+    } else {
+        for k in n.nodes { f.walk(k) }
+    }
+    f.flush()
+    f.selectors.truncate(depth)
+    f.dead.truncate(depth)
+}

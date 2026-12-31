@@ -1,0 +1,456 @@
+/// CSS values: parsing, decoding of arbitrary values and guessing their type.
+namespace veinwind
+
+@derive(Copy, Eq)
+pub enum ValueKind { Word, Sep, Fun }
+
+pub struct Value { pub kind: ValueKind, pub text: str, pub nodes: Vec<Value> = [] }
+
+struct Frame { name: str, nodes: Vec<Value> }
+
+priv fn is_separator(c: u8) -> bool {
+    c == ':' || c == ',' || c == '=' || c == '>' || c == '<' || c == '\n' || c == ' ' || c == '\t'
+}
+
+priv fn flush(mut top: Vec<Value>, s: str, from: u64, to: u64) {
+    if to > from { top.push(Value { kind: .Word, text: cut(s, from, to) }) }
+}
+
+pub fn parse_value(s: str) -> Vec<Value> {
+    let stack: Vec<Frame> = []
+    let top: Vec<Value> = []
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            i = std.num.min(i + 2, s.len())
+        } else if c == '"' || c == '\'' {
+            i = skip_string(s, i)
+        } else if c == '/' {
+            flush(mut top, s, start, i)
+            top.push(Value { kind: .Word, text: "/" })
+            i += 1
+            start = i
+        } else if is_separator(c) {
+            flush(mut top, s, start, i)
+            let end = i
+            while end < s.len() && is_separator(s.byte(end)) { end += 1 }
+            top.push(Value { kind: .Sep, text: cut(s, i, end) })
+            i = end
+            start = i
+        } else if c == '(' {
+            stack.push(Frame { name: cut(s, start, i), nodes: std.mem.take(mut top) })
+            i += 1
+            start = i
+        } else if c == ')' {
+            flush(mut top, s, start, i)
+            i += 1
+            start = i
+            if stack.len() > 0 { close_fun(mut stack, mut top) }
+        } else {
+            i += 1
+        }
+    }
+    flush(mut top, s, start, s.len())
+    while stack.len() > 0 { close_fun(mut stack, mut top) }
+    top
+}
+
+priv fn close_fun(mut stack: Vec<Frame>, mut top: Vec<Value>) {
+    let f = stack.pop() catch { _ => return }
+    let inner = std.mem.replace(mut top, f.nodes.clone())
+    top.push(Value { kind: .Fun, text: f.name.clone(), nodes: inner })
+}
+
+pub fn show_value(nodes: Vec<Value>) -> str {
+    let out = ""
+    push_value(mut out, nodes)
+    out
+}
+
+priv fn push_value(mut out: str, nodes: Vec<Value>) {
+    for n in nodes {
+        out.push(n.text)
+        if n.kind == .Fun {
+            out.push("(")
+            push_value(mut out, n.nodes)
+            out.push(")")
+        }
+    }
+}
+
+priv fn underscores(s: str, keep: bool) -> str {
+    if !has_byte(s, '_') { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' && i + 1 < s.len() && s.byte(i + 1) == '_' {
+            out.push_byte('_')
+            i += 1
+        } else if c == '_' && !keep {
+            out.push_byte(' ')
+        } else {
+            out.push_byte(c)
+        }
+        i += 1
+    }
+    text_of(out)
+}
+
+/// Turns `_` into spaces and tidies up math, but leaves URLs and variable names alone.
+pub fn decode_arbitrary(s: str) -> str {
+    if !has_byte(s, '(') { return underscores(s, false) }
+    let ast = parse_value(s)
+    decode_nodes(mut ast)
+    space_math(show_value(ast))
+}
+
+priv fn decode_nodes(mut nodes: Vec<Value>) {
+    for i in 0..nodes.len() {
+        let name = nodes[i].text.clone()
+        nodes[i].text = underscores(name, false)
+        if nodes[i].kind != .Fun || name == "url" || name.ends_with("_url") { continue }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        let is_var = name == "var" || name.ends_with("_var") || name == "theme" || name.ends_with("_theme")
+        if is_var && kids.len() > 0 && kids[0].kind == .Word {
+            let first = underscores(kids[0].text, true)
+            decode_nodes(mut kids)
+            kids[0].text = first
+        } else {
+            decode_nodes(mut kids)
+        }
+        nodes[i].nodes = kids
+    }
+}
+
+pub fn decode_valid(s: str) -> Option<str> {
+    let v = decode_arbitrary(s)
+    if is_valid_arbitrary(v) { .Some(v) } else { .None }
+}
+
+priv fn is_math(name: str) -> bool {
+    match name {
+        "calc" | "min" | "max" | "clamp" | "mod" | "rem" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "pow" | "sqrt" | "hypot" | "log" | "exp" | "round" => true,
+        _ => false,
+    }
+}
+
+const MATH: str = "calc min max clamp mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp round"
+
+pub fn has_math(s: str) -> bool {
+    if !has_byte(s, '(') { return false }
+    for f in MATH.split(" ") {
+        if s.contains("$f(") { return true }
+    }
+    false
+}
+
+priv fn is_op(c: u8) -> bool { c == '+' || c == '*' || c == '/' || c == '-' }
+
+pub fn space_math(s: str) -> str {
+    let any = false
+    for f in MATH.split(" ") {
+        if s.contains(f) { any = true }
+    }
+    if !any { return s.clone() }
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16)
+    let fmt: Vec<bool> = []
+    let value_at: Option<u64> = .None
+    let last_value: Option<u64> = .None
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if is_digit(c) {
+            value_at = .Some(i)
+        } else if value_at.is_some() && (c == '%' || is_alpha(c)) {
+            value_at = .Some(i)
+        } else {
+            last_value = value_at
+            value_at = .None
+        }
+        let on = fmt.len() > 0 && fmt[fmt.len() - 1]
+        if c == '(' {
+            out.push_byte(c)
+            let start = i
+            while start > 0 && (is_digit(s.byte(start - 1)) || is_lower(s.byte(start - 1))) { start -= 1 }
+            let name = cut(s, start, i)
+            fmt.push(is_math(name) || (on && name.is_empty()))
+        } else if c == ')' {
+            out.push_byte(c)
+            if fmt.len() > 0 { fmt.truncate(fmt.len() - 1) }
+        } else if c == ',' && on {
+            out.push_str(", ")
+        } else if c == ' ' && on && out.len() > 0 && out.view_of()[out.len() - 1] == ' ' {
+            continue
+        } else if is_op(c) && on {
+            let end = out.len()
+            while end > 0 && is_space(out.view_of()[end - 1]) { end -= 1 }
+            let prev: u8 = if end > 0 { out.view_of()[end - 1] } else { 0 }
+            let before: u8 = if end > 1 { out.view_of()[end - 2] } else { 0 }
+            let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+            if ((prev == 'e' || prev == 'E') && is_digit(before)) || is_op(prev) || prev == '(' || prev == ',' {
+                out.push_byte(c)
+            } else if i > 0 && s.byte(i - 1) == ' ' {
+                out.push_byte(c)
+                out.push_byte(' ')
+            } else if is_digit(prev) || is_digit(next) || prev == ')' || next == '(' || is_op(next) || (i > 0 && last_value == .Some(i - 1)) {
+                out.push_byte(' ')
+                out.push_byte(c)
+                out.push_byte(' ')
+            } else {
+                out.push_byte(c)
+            }
+        } else {
+            out.push_byte(c)
+        }
+    }
+    text_of(out)
+}
+
+/// Where the number at the start of `s` ends, 0 when there is none.
+priv fn number_end(s: str) -> u64 {
+    let i: u64 = 0
+    if i < s.len() && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+    let digits = i
+    while i < s.len() && is_digit(s.byte(i)) { i += 1 }
+    let whole = i > digits
+    if i + 1 < s.len() && s.byte(i) == '.' && is_digit(s.byte(i + 1)) {
+        i += 1
+        while i < s.len() && is_digit(s.byte(i)) { i += 1 }
+    } else if !whole {
+        return 0
+    }
+    if i + 1 < s.len() && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        let e = i + 1
+        if s.byte(e) == '+' || s.byte(e) == '-' { e += 1 }
+        if e < s.len() && is_digit(s.byte(e)) {
+            while e < s.len() && is_digit(s.byte(e)) { e += 1 }
+            i = e
+        }
+    }
+    i
+}
+
+priv fn has_unit(s: str, units: str) -> bool {
+    let end = number_end(s)
+    if end == 0 || end >= s.len() { return false }
+    let unit = cut(s, end, s.len())
+    for u in units.split(" ") {
+        if u == unit { return true }
+    }
+    false
+}
+
+const LENGTH_UNITS: str = "cm mm Q in pc pt px em ex ch cap ic rem rex rch rcap ric lh rlh vw vh vmin vmax vb vi svw svh svi svb svmin svmax lvw lvh lvi lvb lvmin lvmax dvw dvh dvi dvb dvmin dvmax cqw cqh cqi cqb cqmin cqmax"
+
+pub fn is_length(s: str) -> bool { has_unit(s, LENGTH_UNITS) || s.starts_with("--spacing(") || has_math(s) }
+priv fn is_percentage(s: str) -> bool { has_unit(s, "%") || has_math(s) }
+priv fn is_plain_number(s: str) -> bool { !s.is_empty() && number_end(s) == s.len() }
+priv fn is_number(s: str) -> bool { is_plain_number(s) || has_math(s) }
+
+pub fn is_named_color(s: str) -> bool {
+    let low = std.text.ascii_lower_str(s)
+    if low.is_empty() { return false }
+    for c in COLOR_NAMES.split(" ") {
+        if c == low { return true }
+    }
+    false
+}
+
+priv fn is_color(s: str) -> bool {
+    if s.starts_with("#") { return true }
+    let paren = s.find("(") ?? s.len()
+    if paren < s.len() {
+        return match std.text.ascii_lower_str(cut(s, 0, paren)) {
+            "rgb" | "rgba" | "hsl" | "hsla" | "hwb" | "color" | "lab" | "lch" | "oklab" | "oklch" | "light-dark" | "color-mix" | "--alpha" => true,
+            _ => false,
+        }
+    }
+    is_named_color(s)
+}
+
+priv fn is_url(s: str) -> bool { s.starts_with("url(") && s.ends_with(")") }
+
+priv fn is_image(s: str) -> bool {
+    let count: u64 = 0
+    for part in segment(s, ',') {
+        if part.starts_with("var(") { continue }
+        let paren = part.find("(") ?? 0
+        let known = match cut(part, 0, paren) {
+            "element" | "image" | "cross-fade" | "image-set" | "conic-gradient" | "linear-gradient" | "radial-gradient" | "repeating-conic-gradient" | "repeating-linear-gradient" | "repeating-radial-gradient" => true,
+            _ => is_url(part),
+        }
+        if !known { return false }
+        count += 1
+    }
+    count > 0
+}
+
+priv fn is_position(s: str) -> bool {
+    let count: u64 = 0
+    for p in segment(s, ' ') {
+        if p.starts_with("var(") { continue }
+        let word = p == "center" || p == "top" || p == "right" || p == "bottom" || p == "left"
+        if !word && !is_length(p) && !is_percentage(p) { return false }
+        count += 1
+    }
+    count > 0
+}
+
+priv fn is_bg_size(s: str) -> bool {
+    let count: u64 = 0
+    for size in segment(s, ',') {
+        if size == "cover" || size == "contain" {
+            count += 1
+            continue
+        }
+        let vs = segment(size, ' ')
+        if vs.len() > 2 { return false }
+        let ok = true
+        for v in vs {
+            if v != "auto" && !is_length(v) && !is_percentage(v) { ok = false }
+        }
+        if ok { count += 1 }
+    }
+    count > 0
+}
+
+priv fn is_vector(s: str) -> bool {
+    let n: u64 = 0
+    for p in s.split(" ") {
+        if p.is_empty() { continue }
+        if !is_plain_number(p) { return false }
+        n += 1
+    }
+    n == 3 && !s.starts_with(" ") && !s.ends_with(" ")
+}
+
+priv fn is_family(s: str) -> bool {
+    let count: u64 = 0
+    for p in segment(s, ',') {
+        if !p.is_empty() && is_digit(p.byte(0)) { return false }
+        if !p.starts_with("var(") { count += 1 }
+    }
+    count > 0
+}
+
+priv fn has_type(s: str, kind: str) -> bool {
+    match kind {
+        "color" => is_color(s),
+        "length" => is_length(s),
+        "percentage" => is_percentage(s),
+        "number" => is_number(s),
+        "url" => is_url(s),
+        "position" => is_position(s),
+        "bg-size" => is_bg_size(s),
+        "line-width" => {
+            let ok = true
+            for p in segment(s, ' ') {
+                if !is_length(p) && !is_number(p) && p != "thin" && p != "medium" && p != "thick" { ok = false }
+            }
+            ok
+        }
+        "image" => is_image(s),
+        "family-name" => is_family(s),
+        "generic-name" => match s {
+            "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui" | "ui-serif" | "ui-sans-serif" | "ui-monospace" | "ui-rounded" | "math" | "emoji" | "fangsong" => true,
+            _ => false,
+        },
+        "absolute-size" => match s {
+            "xx-small" | "x-small" | "small" | "medium" | "large" | "x-large" | "xx-large" | "xxx-large" => true,
+            _ => false,
+        },
+        "relative-size" => s == "larger" || s == "smaller",
+        "angle" => has_unit(s, "deg rad grad turn"),
+        "vector" => is_vector(s),
+        _ => false,
+    }
+}
+
+/// The first of the comma separated `types` that fits, "" when none does.
+pub fn guess_type(s: str, types: str) -> str {
+    if s.starts_with("var(") { return "" }
+    for t in types.split(",") {
+        if has_type(s, t) { return t.clone() }
+    }
+    ""
+}
+
+/// The number in front of an optional unit.
+pub fn dimension(s: str) -> Option<f64> {
+    let end = number_end(s)
+    if end == 0 || has_byte(cut(s, 0, end), 'e') || has_byte(cut(s, 0, end), 'E') { return .None }
+    for i in end..s.len() {
+        if !is_alpha(s.byte(i)) && !(s.byte(i) == '%' && end + 1 == s.len()) { return .None }
+    }
+    let v: Option<f64> = try std.num.parse_f64(if s.starts_with("+") { cut(s, 1, end) } else { cut(s, 0, end) })
+    v
+}
+
+pub fn with_alpha(value: str, alpha: str) -> str {
+    let a = alpha_text(alpha)
+    if a == "100%" { value.clone() } else { "color-mix(in oklab, $value $a, transparent)" }
+}
+
+pub fn alpha_text(alpha: str) -> str {
+    if !is_plain_number(alpha) { return alpha.clone() }
+    let n = std.num.parse_f64(alpha) ?? 0.0
+    "${show_number(n * 100.0)}%"
+}
+
+/// Rewrites the color of every shadow in a list. `f` gets the color and returns the replacement.
+pub fn replace_shadow_colors(s: str, f: str -> str from { f }) -> str {
+    let shadows: Vec<str> = []
+    for raw in segment(s, ',') {
+        let shadow = std.text.trim(raw)
+        let ast = parse_value(shadow)
+        let lengths: u64 = 0
+        let unknowns: u64 = 0
+        let color: Option<u64> = .None
+        let unknown: u64 = 0
+        for i in 0..ast.len() {
+            let low = std.text.ascii_lower_str(ast[i].text)
+            if ast[i].kind == .Sep { continue }
+            if ast[i].kind == .Word {
+                if low == "inset" || low == "inherit" || low == "initial" || low == "revert" || low == "unset" { continue }
+                let at: u64 = if low.starts_with("-") { 1 } else { 0 }
+                let digit = at < low.len() && (is_digit(low.byte(at)) || (low.byte(at) == '.' && at + 1 < low.len() && is_digit(low.byte(at + 1))))
+                if digit {
+                    lengths += 1
+                    continue
+                }
+                if low.starts_with("#") || is_named_color(low) {
+                    color = .Some(i)
+                    break
+                }
+            } else {
+                let is_col = match low {
+                    "color" | "color-mix" | "contrast-color" | "device-cmyk" | "hsl" | "hsla" | "hwb" | "lab" | "lch" | "light-dark" | "oklab" | "oklch" | "rgb" | "rgba" | "--alpha" => true,
+                    _ => false,
+                }
+                if is_col {
+                    color = .Some(i)
+                    break
+                }
+                if low == "calc" || low == "clamp" || low == "max" || low == "min" || low == "--spacing" {
+                    lengths += 1
+                    continue
+                }
+            }
+            unknown = i
+            unknowns += 1
+        }
+        if color.is_none() && lengths >= 2 && unknowns == 1 { color = .Some(unknown) }
+        if color is .Some(at) {
+            let old = show_value([ast[at].clone()])
+            ast[at] = Value { kind: .Word, text: f(old) }
+            shadows.push(show_value(ast))
+        } else if lengths >= 2 && unknowns == 0 {
+            shadows.push("$shadow ${f("currentcolor")}")
+        } else {
+            shadows.push(shadow)
+        }
+    }
+    std.text.join(shadows, ", ")
+}

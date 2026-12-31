@@ -1,0 +1,304 @@
+/// Wraps rules for `hover:`, `md:`, `group-focus:` and friends.
+namespace veinwind
+
+/// Puts `inner` in place of every `@slot`.
+pub fn fill_slots(body: Vec<Node>, inner: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in body {
+        if n.kind == .At && n.name == "@slot" {
+            out.append_cloned(inner)
+        } else if n.kind == .At && (n.name == "@keyframes" || n.name == "@property") {
+            out.push(Node { kind: .AtRoot, name: "", nodes: [n.clone()] })
+        } else {
+            out.push(Node { nodes: fill_slots(n.nodes, inner), ..n.clone() })
+        }
+    }
+    out
+}
+
+/// Wraps the children of `node`. False when the variant can't be used here.
+pub fn Design.apply(d: Design, mut node: Node, v: Variant, depth: u64) -> bool {
+    if v.kind == .Arbitrary {
+        if v.relative && depth == 0 { return false }
+        node.nodes = [rule(v.root, std.mem.take(mut node.nodes))]
+        return true
+    }
+    if v.kind == .Static {
+        let .Some(def) = d.variants.lookup(v.root) else { return false }
+        node.nodes = fill_slots(def.body, node.nodes)
+        return true
+    }
+    if v.kind == .Functional {
+        let .Some(prelude) = d.functional_prelude(v) else { return false }
+        let r = rule(prelude, std.mem.take(mut node.nodes))
+        // keeps the leading space of ` not (…)`, which `rule` would trim
+        if r.kind == .At { r.text = cut(prelude, r.name.len() + 1, prelude.len()) }
+        node.nodes = [r]
+        return true
+    }
+    let shell = rule("@slot", [])
+    if !d.apply(mut shell, v.inner[0], depth + 1) { return false }
+    if v.root == "not" && shell.nodes.len() > 1 { return false }
+    for i in 0..shell.nodes.len() {
+        if shell.nodes[i].kind != .Rule && shell.nodes[i].kind != .At { return false }
+        let child = shell.nodes[i].clone()
+        if !d.compound(mut child, v) { return false }
+        shell.nodes[i] = child
+    }
+    node.nodes = fill_empty(shell.nodes, node.nodes)
+    true
+}
+
+priv fn fill_empty(nodes: Vec<Node>, inner: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in nodes {
+        let copy = n.clone()
+        if n.kind == .Rule || n.kind == .At {
+            copy.nodes = if n.nodes.is_empty() { inner.clone() } else { fill_empty(n.nodes, inner) }
+        }
+        out.push(move copy)
+    }
+    out
+}
+
+/// Style rules inside other style rules can't be rewritten one by one.
+priv fn has_nested_rule(n: Node, inside: bool) -> bool {
+    if n.kind == .Rule && inside { return true }
+    for k in n.nodes {
+        if has_nested_rule(k, inside || n.kind == .Rule) { return true }
+    }
+    false
+}
+
+priv fn Design.compound(d: Design, mut n: Node, v: Variant) -> bool {
+    if v.inner[0].kind == .Arbitrary && v.inner[0].relative && (v.root == "not" || v.root == "group" || v.root == "peer") { return false }
+    if v.root == "not" { return v.modifier.is_none() && negate(mut n) }
+    if v.modifier.is_some() && (v.root == "in" || v.root == "has") { return false }
+    if has_nested_rule(n, false) { return false }
+    let mark = ""
+    if v.root == "group" || v.root == "peer" {
+        let lead = if d.theme.prefix.is_empty() { "" } else { "${d.theme.prefix}\\:" }
+        mark = if v.modifier is .Some(m) { ":where(.$lead${v.root}\\/${m.text})" } else { ":where(.$lead${v.root})" }
+    }
+    rewrite(mut n, v.root, mark)
+}
+
+priv fn rewrite(mut n: Node, how: str, mark: str) -> bool {
+    let did = false
+    if n.kind == .Rule {
+        did = true
+        if mark.is_empty() {
+            let s = n.name.replace("&", "*")
+            n.name = if how == "in" { ":where($s) &" } else { "&:has($s)" }
+        } else {
+            let s = n.name.replace("&", mark)
+            if segment(s, ',').len() > 1 { s = ":is($s)" }
+            n.name = if how == "peer" { ":is($s ~ &)" } else { ":is($s &)" }
+        }
+    }
+    let kids = std.mem.take(mut n.nodes)
+    for i in 0..kids.len() {
+        let k = kids[i].clone()
+        if rewrite(mut k, how, mark) { did = true }
+        kids[i] = k
+    }
+    n.nodes = kids
+    did
+}
+
+/// `not-hover` has to negate the selector and the media query, each on its own.
+priv fn negate(mut n: Node) -> bool {
+    let at: Option<Node> = .None
+    let style: Option<Node> = .None
+    let cur = n.clone()
+    loop {
+        if cur.kind == .Rule {
+            if style.is_some() { return false }
+            style = .Some(cur.clone())
+        } else if cur.kind == .At {
+            if at.is_some() { return false }
+            at = .Some(cur.clone())
+        }
+        if cur.nodes.is_empty() { break }
+        let next = cur.nodes[0].clone()
+        cur = next
+    }
+    let out: Vec<Node> = []
+    if style is .Some(s) {
+        if s.name.contains("::") { return false }
+        let parts: Vec<str> = []
+        for p in segment(s.name, ',') { parts.push(p.replace("&", "*")) }
+        out.push(rule("&:not(${std.text.join(parts, ", ")})", []))
+    }
+    if at is .Some(a) {
+        if a.name != "@media" && a.name != "@supports" && a.name != "@container" { return false }
+        if segment(a.text, ',').len() > 1 { return false }
+        out.push(Node { kind: .At, name: a.name.clone(), text: negate_condition(a.name, std.text.trim(a.text)) })
+    }
+    if out.len() == 1 {
+        n = out[0].clone()
+    } else {
+        n = rule("&", out)
+    }
+    true
+}
+
+priv fn negate_condition(name: str, q: str) -> str {
+    let parts = segment(q, ' ')
+    if parts[0] == "not" { return std.text.join(parts.slice(1, parts.len()), " ") }
+    // a container query can start with the container's name
+    if name == "@container" && !q.starts_with("(") && parts.len() > 1 && !has_byte(parts[0], '(') {
+        let rest = std.text.join(parts.slice(1, parts.len()), " ")
+        return if parts[1] == "not" { "${parts[0]} ${cut(rest, 4, rest.len())}" } else { "${parts[0]} not $rest" }
+    }
+    "not $q"
+}
+
+/// The width behind `min-md`, `max-[40rem]` or `@sm`.
+priv fn Design.width_of(d: Design, v: Variant) -> Option<str> {
+    let keys = if v.root.starts_with("@") { "--container" } else { "--breakpoint" }
+    let w = if v.kind == .Static {
+        d.theme.raw(.Some(v.root.clone()), "--breakpoint")
+    } else if v.arg is .Some(a) {
+        if v.modifier.is_some() && keys == "--breakpoint" { return .None }
+        if a.arbitrary { Option.Some(a.text.clone()) } else { d.theme.raw(.Some(a.text.clone()), keys) }
+    } else {
+        Option<str>.None
+    }
+    let .Some(s) = w else { return .None }
+    if s.is_empty() || s.contains("var(") { .None } else { .Some(s) }
+}
+
+priv fn quote_attribute(s: str) -> str {
+    let eq = s.find("=") ?? s.len()
+    if eq == s.len() { return s.clone() }
+    let name = cut(s, 0, eq)
+    let v = std.text.trim(cut(s, eq + 1, s.len()))
+    if v.starts_with("'") || v.starts_with("\"") { return s.clone() }
+    if v.len() > 1 && v.byte(v.len() - 2) == ' ' {
+        let flag = cut(v, v.len() - 1, v.len())
+        if flag == "i" || flag == "I" || flag == "s" || flag == "S" { return "$name=\"${cut(v, 0, v.len() - 2)}\" $flag" }
+    }
+    "$name=\"$v\""
+}
+
+/// Rejects attribute names that would break the selector.
+priv fn is_attribute(s: str) -> bool {
+    let end = s.find("=") ?? s.len()
+    let has_value = end < s.len()
+    if has_value && end > 0 && has_byte("~|^$*", s.byte(end - 1)) { end -= 1 }
+    let name = std.text.trim(cut(s, 0, end))
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if is_space(c) || c == '"' || c == '\'' || c == '[' || c == ']' || c == '=' { return false }
+    }
+    true
+}
+
+priv fn Design.functional_prelude(d: Design, v: Variant) -> Option<str> {
+    let .Some(a) = v.arg.clone() else { return .None }
+    let name = v.root.clone()
+    match name {
+        "max" | "min" | "@max" | "@min" | "@" => {
+            if v.modifier.is_some() && !name.starts_with("@") { return .None }
+            let .Some(w) = d.width_of(v) else { return .None }
+            let query = if name == "max" || name == "@max" { "(width < $w)" } else { "(width >= $w)" }
+            if !name.starts_with("@") { return .Some("@media $query") }
+            return .Some(if v.modifier is .Some(m) { "@container ${m.text} $query" } else { "@container $query" })
+        }
+        _ => {}
+    }
+    if v.modifier.is_some() { return .None }
+    match name {
+        "aria" | "data" => {
+            let q = if name == "aria" && !a.arbitrary { "${a.text}=\"true\"" } else { quote_attribute(a.text) }
+            if is_attribute(q) { .Some("&[$name-$q]") } else { .None }
+        }
+        "nth" | "nth-last" | "nth-of-type" | "nth-last-of-type" => {
+            if !a.arbitrary && !is_int(a.text) { return .None }
+            let f = match name {
+                "nth" => "nth-child",
+                "nth-last" => "nth-last-child",
+                _ => name.clone(),
+            }
+            .Some("&:$f(${a.text})")
+        }
+        "supports" => .Some("@supports ${supports_query(a.text)}"),
+        _ => .None,
+    }
+}
+
+priv fn supports_query(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && (is_alpha(s.byte(i)) || is_digit(s.byte(i)) || s.byte(i) == '-' || s.byte(i) == '_') { i += 1 }
+    while i < s.len() && is_space(s.byte(i)) { i += 1 }
+    if i < s.len() && s.byte(i) == '(' {
+        let ast = parse_value(s)
+        return if space_logic(mut ast) { show_value(ast) } else { s.clone() }
+    }
+    let v = if has_byte(s, ':') { s.clone() } else { "$s: var(--tw)" }
+    if v.starts_with("(") && v.ends_with(")") { v } else { "($v)" }
+}
+
+/// `(a)or(b)` needs spaces around `or` in Chrome.
+priv fn space_logic(mut nodes: Vec<Value>) -> bool {
+    let did = false
+    for i in 0..nodes.len() {
+        if nodes[i].kind != .Fun || nodes[i].text == "selector" { continue }
+        if nodes[i].text == "and" || nodes[i].text == "or" || nodes[i].text == "not" {
+            nodes[i].text = " ${nodes[i].text} "
+            did = true
+        }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        if space_logic(mut kids) { did = true }
+        nodes[i].nodes = kids
+    }
+    did
+}
+
+/// The order variants appear in the output.
+pub fn Design.compare_variants(d: Design, a: Variant, z: Variant) -> Ordering {
+    if a.kind == .Arbitrary || z.kind == .Arbitrary {
+        if a.kind != z.kind { return if a.kind == .Arbitrary { Ordering.Greater } else { Ordering.Less } }
+        return a.root.cmp(z.root)
+    }
+    let ao = if d.variants.lookup(a.root) is .Some(x) { x.order } else { 0u64 }
+    let zo = if d.variants.lookup(z.root) is .Some(x) { x.order } else { 0u64 }
+    if ao != zo { return ao.cmp(zo) }
+    if a.kind == .Compound && z.kind == .Compound {
+        let inner = d.compare_variants(a.inner[0], z.inner[0])
+        if inner != .Equal { return inner }
+        if a.modifier is .Some(m) {
+            if z.modifier is .Some(n) { return m.text.cmp(n.text) }
+            return .Greater
+        }
+        return if z.modifier.is_some() { Ordering.Less } else { Ordering.Equal }
+    }
+    if d.is_width(a.root) {
+        let down = a.root == "max" || a.root == "@max"
+        let aw = d.width_of(a)
+        let zw = d.width_of(z)
+        if aw is .Some(x) && zw is .Some(y) {
+            let r = compare_sizes(x, y)
+            // widths in functions such as calc() have no number to turn around
+            if !down || r == .Equal || (has_byte(x, '(') && has_byte(y, '(')) { return r }
+            if size_bucket(x) != size_bucket(y) { return r }
+            return if r == .Less { Ordering.Greater } else { Ordering.Less }
+        }
+        if aw.is_none() && zw.is_none() { return .Equal }
+        return if aw.is_none() == down { Ordering.Greater } else { Ordering.Less }
+    }
+    if a.root != z.root { return a.root.cmp(z.root) }
+    let .Some(x) = a.arg.clone() else { return if z.arg.is_none() { Ordering.Equal } else { Ordering.Less } }
+    let .Some(y) = z.arg.clone() else { return .Greater }
+    if x.arbitrary != y.arbitrary { return if x.arbitrary { Ordering.Greater } else { Ordering.Less } }
+    x.text.cmp(y.text)
+}
+
+priv fn Design.is_width(d: Design, name: str) -> bool {
+    match name {
+        "min" | "max" | "@" | "@min" | "@max" => true,
+        _ => d.theme.values.contains("--breakpoint-$name"),
+    }
+}

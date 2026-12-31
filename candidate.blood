@@ -1,0 +1,255 @@
+/// Takes class names apart: `md:hover:bg-red-500/50!`.
+namespace veinwind
+
+pub struct Modifier { pub arbitrary: bool, pub text: str }
+
+pub struct Arg {
+    pub arbitrary: bool
+    pub text: str
+    /// The hint in `bg-[color:var(--x)]`.
+    pub hint: str = ""
+    /// `1/2` for `w-1/2`, else empty.
+    pub fraction: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum CandidateKind { Property, Static, Functional }
+
+pub struct Candidate {
+    pub kind: CandidateKind
+    /// The utility, or the property of `[color:red]`.
+    pub root: str
+    pub arg: Option<Arg>
+    pub modifier: Option<Modifier>
+    pub variants: Vec<Variant>
+    pub important: bool
+    pub raw: str
+}
+
+@derive(Copy, Eq)
+pub enum VariantKind { Arbitrary, Static, Functional, Compound }
+
+pub struct Variant {
+    pub kind: VariantKind
+    pub raw: str
+    /// The variant, or the selector of `[&_p]`.
+    pub root: str
+    pub relative: bool = false
+    pub arg: Option<Modifier> = .None
+    pub modifier: Option<Modifier> = .None
+    /// The variant inside a compound one, as in `group-hover`.
+    pub inner: Vec<Variant> = []
+}
+
+struct Root { name: str, value: Option<str> }
+
+priv fn is_named_value(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !is_alpha(c) && !is_digit(c) && c != '_' && c != '.' && c != '%' && c != '-' { return false }
+    }
+    !s.is_empty()
+}
+
+priv fn is_blank(s: str) -> bool { std.text.trim(s).is_empty() }
+
+priv fn parse_modifier(s: str) -> Option<Modifier> {
+    if s.len() >= 2 && s.starts_with("[") && s.ends_with("]") {
+        let .Some(v) = decode_valid(cut(s, 1, s.len() - 1)) else { return .None }
+        if is_blank(v) { return .None }
+        return .Some(Modifier { arbitrary: true, text: v })
+    }
+    if s.len() >= 2 && s.starts_with("(") && s.ends_with(")") {
+        let v = cut(s, 1, s.len() - 1)
+        if !v.starts_with("--") || !is_valid_arbitrary(v) { return .None }
+        return .Some(Modifier { arbitrary: true, text: decode_arbitrary("var($v)") })
+    }
+    if is_named_value(s) { .Some(Modifier { arbitrary: false, text: s.clone() }) } else { .None }
+}
+
+/// Every way to split `bg-red-500` into a known name and the rest, longest name first.
+priv fn find_roots(s: str, known: str -> bool) -> Vec<Root> {
+    let out: Vec<Root> = []
+    if known(s) { out.push(Root { name: s.clone(), value: .None }) }
+    let i = s.len()
+    while i > 1 {
+        i -= 1
+        if s.byte(i) != '-' { continue }
+        let name = cut(s, 0, i)
+        if !known(name) { continue }
+        let value = cut(s, i + 1, s.len())
+        if value.is_empty() || name == "@" { break }
+        out.push(Root { name, value: .Some(value) })
+    }
+    if s.starts_with("@") && s.len() > 1 && known("@") {
+        out.push(Root { name: "@", value: .Some(cut(s, 1, s.len())) })
+    }
+    out
+}
+
+pub fn Design.parse(d: Design, raw: str) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    let parts = segment(raw, ':')
+    let first: u64 = 0
+    if !d.theme.prefix.is_empty() {
+        if parts.len() < 2 || parts[0] != d.theme.prefix { return out }
+        first = 1
+    }
+    let base = parts[parts.len() - 1].clone()
+    let important = false
+    if base.ends_with("!") {
+        important = true
+        base = cut(base, 0, base.len() - 1)
+    } else if base.starts_with("!") {
+        important = true
+        base = cut(base, 1, base.len())
+    }
+    if base.is_empty() || !is_ascii_start(base) { return out }
+    let variants: Vec<Variant> = []
+    let i = parts.len() - 1
+    while i > first {
+        i -= 1
+        let .Some(v) = d.parse_variant(parts[i]) else { return out }
+        variants.push(v)
+    }
+
+    if d.has_static(base) && !has_byte(base, '[') {
+        out.push(Candidate { kind: .Static, root: base.clone(), arg: .None, modifier: .None, variants: variants.clone(), important, raw: raw.clone() })
+    }
+    let split = segment(base, '/')
+    if split.len() > 2 { return out }
+    let body = split[0].clone()
+    let modifier: Option<Modifier> = .None
+    if split.len() == 2 {
+        modifier = parse_modifier(split[1])
+        if modifier.is_none() { return out }
+    }
+    if body.is_empty() { return out }
+
+    if body.starts_with("[") {
+        if !body.ends_with("]") || body.len() < 3 { return out }
+        let c = body.byte(1)
+        if c != '-' && !is_lower(c) { return out }
+        let inner = cut(body, 1, body.len() - 1)
+        let colon = inner.find(":") ?? 0
+        if colon == 0 || colon == inner.len() - 1 { return out }
+        let .Some(v) = decode_valid(cut(inner, colon + 1, inner.len())) else { return out }
+        out.push(Candidate { kind: .Property, root: cut(inner, 0, colon), arg: .Some(Arg { arbitrary: true, text: v }), modifier, variants, important, raw: raw.clone() })
+        return out
+    }
+
+    let roots: Vec<Root> = []
+    if body.ends_with("]") {
+        let at = body.find("-[") catch { _ => return out }
+        let name = cut(body, 0, at)
+        if !d.has_functional(name) { return out }
+        roots.push(Root { name, value: .Some(cut(body, at + 1, body.len())) })
+    } else if body.ends_with(")") {
+        let at = body.find("-(") catch { _ => return out }
+        let name = cut(body, 0, at)
+        if !d.has_functional(name) { return out }
+        let v = cut(body, at + 2, body.len() - 1)
+        let hint = ""
+        let two = segment(v, ':')
+        if two.len() == 2 {
+            hint = "${two[0]}:"
+            v = two[1].clone()
+        }
+        if !v.starts_with("--") || !is_valid_arbitrary(v) { return out }
+        roots.push(Root { name, value: .Some("[${hint}var($v)]") })
+    } else {
+        roots = find_roots(body) { n => d.has_functional(n) }
+    }
+
+    for r in roots {
+        let c = Candidate { kind: .Functional, root: r.name.clone(), arg: .None, modifier: modifier.clone(), variants: variants.clone(), important, raw: raw.clone() }
+        let .Some(v) = r.value.clone() else {
+            out.push(move c)
+            continue
+        }
+        let open = v.find("[") ?? v.len()
+        if open < v.len() {
+            if !v.ends_with("]") { return out }
+            let .Some(text) = decode_valid(cut(v, open + 1, v.len() - 1)) else { continue }
+            let hint = ""
+            let h: u64 = 0
+            while h < text.len() && (text.byte(h) == '-' || is_lower(text.byte(h))) { h += 1 }
+            if h < text.len() && text.byte(h) == ':' {
+                if h == 0 { continue }
+                hint = cut(text, 0, h)
+                text = cut(text, h + 1, text.len())
+            }
+            if is_blank(text) { continue }
+            c.arg = .Some(Arg { arbitrary: true, text, hint })
+        } else {
+            if !is_named_value(v) { continue }
+            let fraction = ""
+            if modifier is .Some(m) && !m.arbitrary { fraction = "$v/${split[1]}" }
+            c.arg = .Some(Arg { arbitrary: false, text: v, fraction })
+        }
+        out.push(move c)
+    }
+    out
+}
+
+priv fn is_ascii_start(s: str) -> bool { s.byte(0) < 128 }
+
+pub fn Design.parse_variant(d: Design, raw: str) -> Option<Variant> {
+    if raw.len() >= 2 && raw.starts_with("[") && raw.ends_with("]") {
+        if raw.byte(1) == '@' && has_byte(raw, '&') { return .None }
+        let .Some(sel) = decode_valid(cut(raw, 1, raw.len() - 1)) else { return .None }
+        if is_blank(sel) { return .None }
+        let c = sel.byte(0)
+        let relative = c == '>' || c == '+' || c == '~'
+        if !relative && c != '@' && !has_byte(sel, '&') { sel = "&:is($sel)" }
+        return .Some(Variant { kind: .Arbitrary, raw: raw.clone(), root: sel, relative })
+    }
+    let parts = segment(raw, '/')
+    if parts.len() > 2 { return .None }
+    let modifier: Option<str> = if parts.len() == 2 { .Some(parts[1].clone()) } else { .None }
+    for r in (find_roots(parts[0]) { n => d.variants.contains(n) }) {
+        let .Some(def) = d.variants.lookup(r.name) else { continue }
+        if def.kind == .Static {
+            if r.value.is_some() || modifier.is_some() { return .None }
+            return .Some(Variant { kind: .Static, raw: raw.clone(), root: r.name.clone() })
+        }
+        if def.kind == .Compound {
+            let .Some(value) = r.value.clone() else { return .None }
+            let own: Option<Modifier> = .None
+            if modifier is .Some(m) {
+                if r.name == "not" || r.name == "has" || r.name == "in" {
+                    value = "$value/$m"
+                } else {
+                    own = parse_modifier(m)
+                    if own.is_none() { return .None }
+                }
+            }
+            let .Some(inner) = d.parse_variant(value) else { return .None }
+            if !d.can_compound(def, inner) { return .None }
+            return .Some(Variant { kind: .Compound, raw: raw.clone(), root: r.name.clone(), modifier: own, inner: [inner] })
+        }
+        let m: Option<Modifier> = .None
+        if modifier is .Some(text) {
+            m = parse_modifier(text)
+            if m.is_none() { return .None }
+        }
+        let v = Variant { kind: .Functional, raw: raw.clone(), root: r.name.clone(), modifier: m }
+        let .Some(value) = r.value.clone() else { return .Some(v) }
+        if value.ends_with("]") || value.ends_with(")") {
+            let square = value.ends_with("]")
+            if !value.starts_with(if square { "[" } else { "(" }) { continue }
+            let .Some(text) = decode_valid(cut(value, 1, value.len() - 1)) else { return .None }
+            if is_blank(text) { return .None }
+            if !square {
+                if !text.starts_with("--") { return .None }
+                text = "var($text)"
+            }
+            v.arg = .Some(Modifier { arbitrary: true, text })
+            return .Some(v)
+        }
+        if !is_named_value(value) { continue }
+        v.arg = .Some(Modifier { arbitrary: false, text: value })
+        return .Some(v)
+    }
+    .None
+}

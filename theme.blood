@@ -1,0 +1,109 @@
+/// Theme variables and how utilities look them up.
+namespace veinwind
+
+@derive(Copy)
+pub struct ThemeFlags { pub inline: bool = false, pub reference: bool = false, pub fallback: bool = false, pub always: bool = false }
+
+pub struct ThemeValue { pub text: str, pub flags: ThemeFlags }
+
+pub struct Theme {
+    pub values: std.OrderedMap<str, ThemeValue>
+    pub keyframes: Vec<Node>
+    pub prefix: str = ""
+}
+
+pub fn Theme.new() -> Theme { Theme { values: std.OrderedMap.new(), keyframes: [] } }
+
+/// Keys that look like part of a namespace but belong to a longer one.
+priv fn is_foreign(key: str, space: str) -> bool {
+    let others = match space {
+        "--font" => "--font-weight --font-size",
+        "--inset" => "--inset-shadow --inset-ring",
+        "--text" => "--text-color --text-decoration-color --text-decoration-thickness --text-indent --text-shadow --text-underline-offset",
+        "--grid-column" => "--grid-column-start --grid-column-end",
+        "--grid-row" => "--grid-row-start --grid-row-end",
+        _ => return false,
+    }
+    for o in others.split(" ") {
+        if key == o || key.starts_with("$o-") { return true }
+    }
+    false
+}
+
+pub fn Theme.add(mut t: Theme, key: str, value: str, flags: ThemeFlags) fails { BadCss } {
+    if key.ends_with("-*") {
+        if value != "initial" { fail BadCss { why: "Invalid theme value `$value` for namespace `$key`" } }
+        if key == "--*" {
+            t.values.clear()
+        } else {
+            t.clear_space(cut(key, 0, key.len() - 2))
+        }
+        return
+    }
+    if flags.fallback && t.values.get_cloned(key) is .Some(old) && !old.flags.fallback { return }
+    if value == "initial" {
+        let _ = t.values.remove(key)
+    } else {
+        t.values.insert(key.clone(), ThemeValue { text: value.clone(), flags })
+    }
+}
+
+priv fn Theme.clear_space(mut t: Theme, space: str) {
+    for key in t.values.keys() {
+        if key.starts_with(space) && !is_foreign(key, space) { let _ = t.values.remove(key) }
+    }
+}
+
+priv fn Theme.key_for(t: Theme, value: Option<str>, keys: str) -> Option<str> {
+    for space in keys.split(",") {
+        if space.is_empty() { continue }
+        let key = if value is .Some(v) { "$space-$v" } else { space.clone() }
+        if !t.values.contains(key) {
+            let .Some(v) = value else { continue }
+            if !has_byte(v, '.') { continue }
+            key = "$space-${v.replace(".", "_")}"
+            if !t.values.contains(key) { continue }
+        }
+        if is_foreign(key, space) { continue }
+        return .Some(key)
+    }
+    .None
+}
+
+pub fn Theme.printed_name(t: Theme, key: str) -> str {
+    if t.prefix.is_empty() { key.clone() } else { "--${t.prefix}-${cut(key, 2, key.len())}" }
+}
+
+/// Undoes `printed_name`.
+pub fn Theme.key_of(t: Theme, name: str) -> str {
+    let lead = "--${t.prefix}-"
+    if t.prefix.is_empty() || !name.starts_with(lead) { name.clone() } else { "--${cut(name, lead.len(), name.len())}" }
+}
+
+priv fn Theme.reference(t: Theme, key: str) -> str {
+    let name = escape(t.printed_name(key))
+    let .Some(v) = t.values.get_cloned(key) else { return "" }
+    if v.flags.reference && !v.text.is_empty() { "var($name, ${v.text})" } else { "var($name)" }
+}
+
+/// What a utility prints for `value` in the comma separated namespaces `keys`: usually `var(--key-value)`.
+pub fn Theme.resolve(t: Theme, value: Option<str>, keys: str, inline: bool = false) -> Option<str> {
+    let .Some(key) = t.key_for(value, keys) else { return .None }
+    let .Some(v) = t.values.get_cloned(key) else { return .None }
+    if inline || v.flags.inline { .Some(v.text.clone()) } else { .Some(t.reference(key)) }
+}
+
+pub fn Theme.raw(t: Theme, value: Option<str>, keys: str) -> Option<str> {
+    let .Some(key) = t.key_for(value, keys) else { return .None }
+    t.get(key)
+}
+
+pub fn Theme.get(t: Theme, key: str) -> Option<str> {
+    if t.values.get_cloned(key) is .Some(v) { .Some(v.text.clone()) } else { .None }
+}
+
+/// The value and one of its companions, such as `--text-sm--line-height`.
+pub fn Theme.nested(t: Theme, value: str, space: str, extra: str) -> Option<str> {
+    let .Some(key) = t.key_for(.Some(value.clone()), space) else { return .None }
+    t.resolve(.None, "$key$extra")
+}

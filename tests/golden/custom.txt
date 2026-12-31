@@ -1,0 +1,1 @@
+btn dark:btn hocus:flex wide:p-4 3xl:p-4 sm:p-4 max-3xl:flex min-3xl:p-2 bg-brand bg-brand-soft bg-brand-soft/50 text-huge text-huge/3 font-display animate-wiggle bg-surface/40 rounded-card scroll-hidden p-2 dark:hover:text-white group-dark:flex not-dark:p-4 not-hocus:flex has-dark:flex md:btn container flex! p-2.5 shadow-brand

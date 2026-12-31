@@ -1,0 +1,600 @@
+/// Turns a parsed class into declarations.
+namespace veinwind
+
+priv fn put(mut nodes: Vec<Node>, value: str) {
+    for i in 0..nodes.len() {
+        if has_byte(nodes[i].text, '~') { nodes[i].text = nodes[i].text.replace("~", value) }
+        let kids = std.mem.take(mut nodes[i].nodes)
+        put(mut kids, value)
+        nodes[i].nodes = kids
+    }
+}
+
+/// A template from data.blood with its placeholder filled in.
+priv fn fill(tpl: str, value: str) -> Option<Vec<Node>> {
+    let nodes = template(tpl)
+    put(mut nodes, value)
+    .Some(nodes)
+}
+
+priv fn one(name: str, value: str) -> Option<Vec<Node>> { .Some([decl(name, value)]) }
+
+pub fn Design.as_color(d: Design, value: str, m: Option<Modifier>) -> Option<str> {
+    let .Some(mod) = m else { return .Some(value.clone()) }
+    if mod.arbitrary { return .Some(with_alpha(value, mod.text)) }
+    if d.theme.resolve(.Some(mod.text.clone()), "--opacity") is .Some(a) { return .Some(with_alpha(value, a)) }
+    if !is_quarter(mod.text) { return .None }
+    .Some(with_alpha(value, "${mod.text}%"))
+}
+
+priv fn Design.theme_color(d: Design, a: Arg, m: Option<Modifier>, keys: str) -> Option<str> {
+    let v = match a.text {
+        "inherit" | "transparent" => a.text.clone(),
+        "current" => "currentcolor",
+        _ => d.theme.resolve(.Some(a.text.clone()), keys) ?? "",
+    }
+    if v.is_empty() { .None } else { d.as_color(v, m) }
+}
+
+/// Values that need no theme entry, such as the `4` in `z-4` or `p-4`.
+priv fn Design.bare_value(d: Design, how: str, a: Arg) -> Option<str> {
+    let v = a.text.clone()
+    let ok = match how {
+        "" => false,
+        "s" | "s-" => is_quarter(v) && d.theme.resolve(.None, "--spacing").is_some(),
+        "q%" => is_quarter(v),
+        "r" => is_int(v) && v != "0",
+        "t" => {
+            if !v.ends_with("%") { return .None }
+            let n = cut(v, 0, v.len() - 1)
+            let x = std.num.parse_u64(n) ?? 0
+            is_int(n) && x >= 50 && x <= 200
+        }
+        "p" => v.ends_with("%") && is_int(cut(v, 0, v.len() - 1)),
+        "a" => {
+            let parts = a.fraction.split("/")
+            parts.len() == 2 && is_quarter(parts[0]) && is_quarter(parts[1])
+        }
+        _ => is_int(v),
+    }
+    if !ok { return .None }
+    .Some(match how {
+        "s" => "--spacing($v)",
+        "s-" => "--spacing(-$v)",
+        "q%" | "i%" => "$v%",
+        "r" => "repeat($v, minmax(0, 1fr))",
+        "a" => a.fraction.clone(),
+        "ideg" => "${v}deg",
+        "ipx" => "${v}px",
+        "ims" => "${v}ms",
+        "m" => if v == "0" || v == "1" { "${v}deg" } else { "calc(1deg * $v)" },
+        "m-" => if v == "0" { "0deg" } else if v == "1" { "-1deg" } else { "calc(1deg * -$v)" },
+        _ => v,
+    })
+}
+
+priv fn is_zero(v: str) -> bool {
+    if v == "--spacing(0)" || v == "--spacing(-0)" { return true }
+    let .Some(n) = dimension(v) else { return false }
+    let last = v.byte(v.len() - 1)
+    n == 0.0 && (is_digit(last) || is_length(v))
+}
+
+/// Rows of kind F: T, name, flags, theme keys, bare rule, negative bare rule, default, template.
+priv fn Design.from_row(d: Design, row: Vec<str>, c: Candidate) -> Option<Vec<Node>> {
+    let negative = row[0] == "N"
+    let name = row[1].clone()
+    let found: Option<str> = .None
+    if c.arg is .Some(a) {
+        if a.arbitrary {
+            if c.modifier.is_some() { return .None }
+            found = .Some(a.text.clone())
+        } else {
+            let key = if a.fraction.is_empty() { a.text.clone() } else { a.fraction.clone() }
+            found = d.theme.resolve(.Some(key), row[3])
+            if found.is_some() && c.modifier.is_some() && a.fraction.is_empty() { return .None }
+            if found.is_none() && has_byte(row[2], 'f') && !a.fraction.is_empty() {
+                let parts = a.fraction.split("/")
+                if parts.len() != 2 || !is_int(parts[0]) || !is_int(parts[1]) { return .None }
+                found = .Some("calc(${parts[0]} / ${parts[1]} * 100%)")
+            }
+            if found.is_none() && negative && !row[5].is_empty() {
+                found = d.bare_value(row[5], a)
+                if c.modifier.is_some() { return .None }
+                if found is .Some(v) { return finish_row(name, row[7], v) }
+            }
+            if found.is_none() && !row[4].is_empty() {
+                found = d.bare_value(row[4], a)
+                let slash = if found is .Some(v) { has_byte(v, '/') } else { false }
+                if !slash && c.modifier.is_some() { return .None }
+            }
+            if found.is_none() && !negative && c.modifier.is_none() {
+                let .Some(tpl) = d.fixed("V $name ${a.text}") else { return .None }
+                return .Some(template(tpl))
+            }
+        }
+    } else {
+        if c.modifier.is_some() { return .None }
+        found = if has_byte(row[2], 'd') {
+            if row[6].is_empty() { Option<str>.None } else { .Some(row[6].clone()) }
+        } else {
+            d.theme.resolve(.None, row[3])
+        }
+    }
+    let .Some(v) = found else { return .None }
+    finish_row(name, row[7], if negative { space_math("calc($v * -1)") } else { v })
+}
+
+priv fn finish_row(name: str, tpl: str, value: str) -> Option<Vec<Node>> {
+    let nodes = template(tpl)
+    if (name == "space-x" || name == "space-y") && is_zero(value) {
+        for i in 0..nodes.len() {
+            for j in 0..nodes[i].nodes.len() {
+                if has_byte(nodes[i].nodes[j].text, '~') { nodes[i].nodes[j].text = "0" }
+            }
+        }
+    }
+    put(mut nodes, value)
+    .Some(nodes)
+}
+
+priv fn listed(list: str, item: str) -> bool {
+    for x in list.split(",") {
+        if x == item { return true }
+    }
+    false
+}
+
+/// Rows of kind D cover names that mean a color or a size, like `border-red-500` and `border-2`:
+/// D, name, guesses, size types, color keys, size keys, bare rule, first lookup, default, color, size.
+priv fn Design.color_or_size(d: Design, row: Vec<str>, c: Candidate) -> Option<Vec<Node>> {
+    let plain = c.modifier.is_none()
+    let .Some(a) = c.arg.clone() else {
+        if !plain || row[8].is_empty() { return .None }
+        return fill(row[10], if row[8].starts_with("--") { d.theme.get(row[8]) ?? "1px" } else { row[8].clone() })
+    }
+    let stop = row[6] == "k"
+    if a.arbitrary {
+        let kind = if a.hint.is_empty() { guess_type(a.text, row[2]) } else { a.hint.clone() }
+        let is_size = if row[3] == "*" { kind != "color" } else { listed(row[3], kind) }
+        if is_size {
+            if !plain || (stop && kind == "percentage" && !is_int(cut(a.text, 0, a.text.len() - 1))) { return .None }
+            return fill(row[10], a.text)
+        }
+        let .Some(v) = d.as_color(a.text, c.modifier) else { return .None }
+        return fill(row[9], v)
+    }
+    if row[7] == "c" && d.theme_color(a, c.modifier, row[4]) is .Some(v) { return fill(row[9], v) }
+    let size = d.theme.resolve(.Some(a.text.clone()), row[5])
+    if size.is_none() {
+        size = if stop {
+            d.bare_value(if a.text.ends_with("%") { "p" } else { "s" }, a)
+        } else {
+            d.bare_value(row[6], a)
+        }
+    }
+    if size is .Some(v) {
+        if !plain { return .None }
+        return fill(row[10], v)
+    }
+    if row[7] == "s" && d.theme_color(a, c.modifier, row[4]) is .Some(v) { return fill(row[9], v) }
+    .None
+}
+
+/// Shadow declarations whose color can be overridden through `var`, with opacity applied when given.
+priv fn shadow_decls(prop: str, value: str, alpha: str, var: str, inset: bool, drop: bool) -> Vec<Node> {
+    let dynamic = false
+    if !alpha.is_empty() {
+        let _ = replace_shadow_colors(value) { color =>
+            if !color.starts_with("current") && (color.starts_with("var(") || alpha.starts_with("var(")) { dynamic = true }
+            color.clone()
+        }
+    }
+    let plain = shadow_text(value, "", var, inset, drop)
+    if alpha.is_empty() { return [decl(prop, plain)] }
+    let mixed = shadow_text(value, alpha, var, inset, drop)
+    if !dynamic { return [decl(prop, mixed)] }
+    [decl(prop, plain), rule("@supports (color: lab(from red l a b))", [decl(prop, mixed)])]
+}
+
+priv fn shadow_text(value: str, alpha: str, var: str, inset: bool, drop: bool) -> str {
+    let recolor = replace_shadow_colors(value) { color =>
+        let c = if alpha.is_empty() {
+            color.clone()
+        } else if color.starts_with("current") {
+            with_alpha(color, alpha)
+        } else {
+            "oklab(from $color l a b / ${alpha_text(alpha)})"
+        }
+        "var($var, $c)"
+    }
+    if !inset && !drop { return recolor }
+    let parts: Vec<str> = []
+    for p in segment(recolor, ',') {
+        let t = std.text.trim(p)
+        parts.push(if drop { "drop-shadow($t)" } else { "inset $t" })
+    }
+    std.text.join(parts, if drop { " " } else { ", " })
+}
+
+/// Rows of kind H: H, name, property, color keys, color template, size template.
+priv fn Design.shadow(d: Design, row: Vec<str>, c: Candidate) -> Option<Vec<Node>> {
+    let name = row[1].clone()
+    let drop = name == "drop-shadow"
+    let alpha = ""
+    if c.modifier is .Some(m) {
+        if m.arbitrary { alpha = m.text.clone() } else if is_quarter(m.text) { alpha = "${m.text}%" }
+    }
+    let bad_alpha = c.modifier.is_some() && alpha.is_empty()
+    let arg = c.arg.clone()
+    let size: Option<str> = .None
+    let key = "--$name"
+    if arg is .Some(a) {
+        if a.arbitrary {
+            let kind = if a.hint.is_empty() { guess_type(a.text, "color") } else { a.hint.clone() }
+            if kind == "color" {
+                let .Some(v) = d.as_color(a.text, c.modifier) else { return .None }
+                return shadow_color(row[4], v)
+            }
+            if bad_alpha { return .None }
+            return .Some(size_nodes(row, a.text, alpha, name == "inset-shadow", ""))
+        }
+        if !drop && (a.text == "none" || a.text == "inherit") {
+            if c.modifier.is_some() { return .None }
+            if a.text == "none" {
+                let v = match name {
+                    "shadow" => "0 0 #0000",
+                    "inset-shadow" => "inset 0 0 #0000",
+                    _ => "none",
+                }
+                return fill(row[5].replace("inset ~", "~"), v)
+            }
+            return inherit_color(row[4])
+        }
+        key = "$key-${a.text}"
+    }
+    size = d.theme.get(key)
+    if size is .Some(v) {
+        if bad_alpha { return .None }
+        let whole = ""
+        if drop && (alpha.is_empty() || arg.is_none()) {
+            let parts: Vec<str> = []
+            for p in segment(d.theme.resolve(.None, key) ?? v, ',') { parts.push("drop-shadow($p)") }
+            whole = std.text.join(parts, " ")
+        }
+        return .Some(size_nodes(row, v, alpha, false, whole))
+    }
+    let .Some(a) = arg else { return .None }
+    let .Some(v) = d.theme_color(a, c.modifier, row[3]) else { return .None }
+    if drop && v == "inherit" { return inherit_color(row[4]) }
+    shadow_color(row[4], v)
+}
+
+/// The template mixes the color with the shadow's own opacity, which leaves nothing to fill for `inherit`.
+priv fn inherit_color(tpl: str) -> Option<Vec<Node>> {
+    let nodes = template(tpl)
+    for i in 0..nodes.len() {
+        if has_byte(nodes[i].text, '~') { nodes[i].text = "inherit" }
+    }
+    .Some(nodes)
+}
+
+priv fn shadow_color(tpl: str, value: str) -> Option<Vec<Node>> { fill(tpl, value) }
+
+priv fn size_nodes(row: Vec<str>, value: str, alpha: str, inset: bool, whole: str) -> Vec<Node> {
+    let drop = row[1] == "drop-shadow"
+    let base = if row[1] == "drop-shadow" || row[1] == "text-shadow" || row[1] == "shadow" || row[1] == "inset-shadow" { "--tw-${row[1]}" } else { row[2].clone() }
+    let out: Vec<Node> = []
+    for n in template(row[5]) {
+        if n.name == row[2] {
+            if !alpha.is_empty() { out.push(decl("$base-alpha", alpha)) }
+            out.append_cloned(shadow_decls(row[2], value, alpha, "$base-color", inset, drop))
+        } else if n.name == "--tw-drop-shadow" && !whole.is_empty() {
+            out.push(decl(n.name, whole))
+        } else {
+            out.push(n.clone())
+        }
+    }
+    out
+}
+
+/// The nodes for one class before variants. Several when more than one definition fits.
+pub fn Design.base(d: Design, c: Candidate) -> Vec<Vec<Node>> {
+    let out: Vec<Vec<Node>> = []
+    if c.kind == .Property {
+        let .Some(a) = c.arg.clone() else { return out }
+        if d.as_color(a.text, c.modifier) is .Some(v) { out.push([decl(c.root, v)]) }
+        return out
+    }
+    if c.kind == .Static {
+        if c.root == "container" { out.push(d.container()) }
+        if d.fixed(c.root) is .Some(tpl) { out.push(template(tpl)) }
+        if d.custom.lookup(c.root) is .Some(nodes) { out.push(nodes) }
+        return out
+    }
+    let row = d.row(c.root)
+    if row.is_empty() { return out }
+    let got = match row[0] {
+        "F" | "N" => d.from_row(row, c),
+        "C" => d.color_row(row, c),
+        "D" => d.color_or_size(row, c),
+        "H" => d.shadow(row, c),
+        _ => d.special(c),
+    }
+    if got is .Some(nodes) { out.push(nodes) }
+    out
+}
+
+priv fn Design.color_row(d: Design, row: Vec<str>, c: Candidate) -> Option<Vec<Node>> {
+    let .Some(a) = c.arg.clone() else { return .None }
+    let v = if a.arbitrary { d.as_color(a.text, c.modifier) } else { d.theme_color(a, c.modifier, row[3]) }
+    let .Some(color) = v else { return .None }
+    fill(row[7], color)
+}
+
+priv fn Design.container(d: Design) -> Vec<Node> {
+    let sizes: Vec<str> = []
+    for key in d.theme.values.keys() {
+        if key.starts_with("--breakpoint-") { sizes.push(d.theme.get(key) ?? "") }
+    }
+    sizes.sort_by() { (a: str, b: str) -> Ordering => compare_sizes(a, b) }
+    let out: Vec<Node> = [decl("--tw-sort", "--tw-container-component"), decl("width", "100%")]
+    for s in sizes { out.push(rule("@media (width >= $s)", [decl("max-width", s)])) }
+    out
+}
+
+/// Orders widths by unit first, then by number.
+pub fn compare_sizes(a: str, z: str) -> Ordering {
+    let ab = size_bucket(a)
+    let zb = size_bucket(z)
+    if ab != zb { return ab.cmp(zb) }
+    let av = leading_number(a)
+    let zv = leading_number(z)
+    if av is .Some(x) && zv is .Some(y) {
+        return if x < y { Ordering.Less } else if x > y { Ordering.Greater } else { Ordering.Equal }
+    }
+    a.cmp(z)
+}
+
+priv fn size_bucket(s: str) -> str {
+    let paren = s.find("(") ?? s.len()
+    if paren < s.len() { return cut(s, 0, paren) }
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        if !is_digit(s.byte(i)) && s.byte(i) != '.' { out.push_byte(s.byte(i)) }
+    }
+    text_of(out)
+}
+
+priv fn leading_number(s: str) -> Option<f64> {
+    let i: u64 = if s.starts_with("-") { 1 } else { 0 }
+    while i < s.len() && (is_digit(s.byte(i)) || s.byte(i) == '.') { i += 1 }
+    let v: Option<f64> = try std.num.parse_f64(cut(s, 0, i))
+    v
+}
+
+priv fn interpolation(m: Option<Modifier>) -> str {
+    let .Some(mod) = m else { return "in oklab" }
+    if mod.arbitrary { return mod.text.clone() }
+    match mod.text {
+        "longer" | "shorter" | "increasing" | "decreasing" => "in oklch ${mod.text} hue",
+        _ => "in ${mod.text}",
+    }
+}
+
+priv fn gradient(kind: str, position: str) -> Option<Vec<Node>> {
+    .Some([decl("--tw-gradient-position", position), decl("background-image", "$kind-gradient(var(--tw-gradient-stops))")])
+}
+
+priv fn gradient_value(kind: str, value: str) -> Option<Vec<Node>> {
+    .Some([decl("--tw-gradient-position", value), decl("background-image", "$kind-gradient(var(--tw-gradient-stops,$value))")])
+}
+
+priv fn Design.special(d: Design, c: Candidate) -> Option<Vec<Node>> {
+    let negative = c.root.starts_with("-")
+    let name = if negative { cut(c.root, 1, c.root.len()) } else { c.root.clone() }
+    let plain = c.modifier.is_none()
+    let some = c.arg.is_some()
+    let a = c.arg.clone() ?? Arg { arbitrary: false, text: "" }
+    let v = a.text.clone()
+    let kind = a.hint.clone()
+    match name {
+        "flex" => {
+            if !some { return .None }
+            if a.arbitrary || (a.fraction.is_empty() && is_int(v)) { return if plain { one("flex", v) } else { .None } }
+            let parts = a.fraction.split("/")
+            if parts.len() != 2 || !is_int(parts[0]) || !is_int(parts[1]) { return .None }
+            one("flex", "calc(${a.fraction} * 100%)")
+        }
+        "scale" => {
+            if !some || !plain { return .None }
+            if a.arbitrary { return one("scale", if negative { "calc($v * -1)" } else { v }) }
+            let n = d.theme.resolve(.Some(v.clone()), "--scale") ?? (if is_int(v) { "$v%" } else { "" })
+            if n.is_empty() { return .None }
+            fill(d.fixed("X scale") ?? "", if negative { "calc($n * -1)" } else { n })
+        }
+        "rotate" => {
+            if !some || !plain { return .None }
+            let n = v.clone()
+            if a.arbitrary {
+                if kind.is_empty() { kind = guess_type(v, "angle,vector") }
+                if kind == "vector" { return one("rotate", "$v var(--tw-rotate)") }
+            } else {
+                n = d.theme.resolve(.Some(v.clone()), "--rotate") ?? (if is_int(v) { "${v}deg" } else { "" })
+            }
+            if n.is_empty() { return .None }
+            one("rotate", if negative { "calc($n * -1)" } else { n })
+        }
+        "transform" | "filter" | "backdrop-filter" => {
+            if !plain { return .None }
+            if !some { return .Some(template(d.fixed("X $name-default") ?? "")) }
+            if !a.arbitrary && (v != "none" || name == "transform") { return .None }
+            if name == "transform" { return fill(d.fixed("X transform") ?? "", v) }
+            if name == "filter" { return one("filter", v) }
+            .Some([decl("-webkit-backdrop-filter", v), decl("backdrop-filter", v)])
+        }
+        "bg-linear" => {
+            if !some { return .None }
+            if a.arbitrary {
+                if !plain { return .None }
+                if kind.is_empty() { kind = guess_type(v, "angle") }
+                if negative && kind != "angle" { return .None }
+                return gradient_value("linear", if negative { "calc($v * -1)" } else { v })
+            }
+            let dir = if negative { "" } else {
+                match v {
+                    "to-t" => "to top",
+                    "to-tr" => "to top right",
+                    "to-r" => "to right",
+                    "to-br" => "to bottom right",
+                    "to-b" => "to bottom",
+                    "to-bl" => "to bottom left",
+                    "to-l" => "to left",
+                    "to-tl" => "to top left",
+                    _ => "",
+                }
+            }
+            if dir.is_empty() {
+                if !is_int(v) { return .None }
+                dir = if negative { "calc(${v}deg * -1)" } else { "${v}deg" }
+            }
+            .Some([
+                decl("--tw-gradient-position", dir),
+                rule("@supports (background-image: linear-gradient(in lab, red, red))", [decl("--tw-gradient-position", "$dir ${interpolation(c.modifier)}")]),
+                decl("background-image", "linear-gradient(var(--tw-gradient-stops))"),
+            ])
+        }
+        "bg-conic" => {
+            if a.arbitrary { return if plain { gradient_value("conic", v) } else { .None } }
+            let how = interpolation(c.modifier)
+            if !some { return gradient("conic", how) }
+            if !is_int(v) { return .None }
+            gradient("conic", if negative { "from calc(${v}deg * -1) $how" } else { "from ${v}deg $how" })
+        }
+        "bg-radial" => {
+            if !some { return gradient("radial", interpolation(c.modifier)) }
+            if a.arbitrary && plain { gradient_value("radial", v) } else { .None }
+        }
+        "bg" | "mask" => {
+            if !some { return .None }
+            let mask = name == "mask"
+            if a.arbitrary {
+                if kind.is_empty() { kind = guess_type(v, if mask { "image,percentage,position,bg-size,length,url" } else { "image,color,percentage,position,bg-size,length,url" }) }
+                let lead = if mask { "mask" } else { "background" }
+                let prop = match kind {
+                    "percentage" | "position" => "$lead-position",
+                    "bg-size" | "length" | "size" => "$lead-size",
+                    "image" | "url" => "$lead-image",
+                    _ => if mask { "mask-image" } else { "" },
+                }
+                if !prop.is_empty() { return if plain { one(prop, v) } else { .None } }
+                let .Some(color) = d.as_color(v, c.modifier) else { return .None }
+                return one("background-color", color)
+            }
+            if mask { return .None }
+            if d.theme_color(a, c.modifier, "--background-color,--color") is .Some(color) { return one("background-color", color) }
+            if !plain { return .None }
+            let .Some(image) = d.theme.resolve(.Some(v.clone()), "--background-image") else { return .None }
+            one("background-image", image)
+        }
+        "font" => {
+            if !some || !plain { return .None }
+            let weight = d.fixed("X font-weight") ?? ""
+            if a.arbitrary {
+                if kind.is_empty() { kind = guess_type(v, "number,generic-name,family-name") }
+                return if kind == "generic-name" || kind == "family-name" { one("font-family", v) } else { fill(weight, v) }
+            }
+            if d.theme.resolve(.Some(v.clone()), "--font") is .Some(family) {
+                let out: Vec<Node> = [decl("font-family", family)]
+                for extra in ["font-feature-settings", "font-variation-settings"] {
+                    if d.theme.nested(v, "--font", "--$extra") is .Some(x) { out.push(decl(extra, x)) }
+                }
+                return .Some(out)
+            }
+            let .Some(w) = d.theme.resolve(.Some(v.clone()), "--font-weight") else { return .None }
+            fill(weight, w)
+        }
+        "duration" => {
+            if !some || !plain { return .None }
+            let n = if a.arbitrary { v.clone() } else {
+                d.theme.resolve(.Some(v.clone()), "--transition-duration") ?? (if is_int(v) { "${v}ms" } else { "" })
+            }
+            if n.is_empty() { return .None }
+            fill(d.fixed("X duration") ?? "", n)
+        }
+        "text" => d.text(a, c.modifier),
+        // names from earlier versions
+        "flex-shrink" | "flex-grow" => {
+            if !plain || (some && !a.arbitrary && !is_int(v)) { return .None }
+            one(name, if some { v } else { "1" })
+        }
+        "max-w-screen" => {
+            if !some || a.arbitrary { return .None }
+            let .Some(w) = d.theme.resolve(.Some(v.clone()), "--breakpoint") else { return .None }
+            one("max-width", w)
+        }
+        "start" | "end" => {
+            if !some || (a.arbitrary && !plain) { return .None }
+            let prop = "inset-inline-$name"
+            if a.arbitrary { return one(prop, if negative { "calc($v * -1)" } else { v }) }
+            let n = d.theme.resolve(.Some(if a.fraction.is_empty() { v.clone() } else { a.fraction.clone() }), "--inset,--spacing") ?? ""
+            if n.is_empty() && !a.fraction.is_empty() {
+                let parts = a.fraction.split("/")
+                if parts.len() != 2 || !is_int(parts[0]) || !is_int(parts[1]) { return .None }
+                n = "calc(${a.fraction} * 100%)"
+            }
+            if n.is_empty() {
+                let .Some(unit) = d.theme.resolve(.None, "--spacing") else { return .None }
+                if !is_quarter(v) { return .None }
+                return one(prop, if negative { "calc($unit * -$v)" } else { "calc($unit * $v)" })
+            }
+            one(prop, if negative { "calc($n * -1)" } else { n })
+        }
+        "@container" => {
+            let t = if !some { "inline-size" } else if a.arbitrary || v == "normal" || v == "size" { v } else { return .None }
+            let out: Vec<Node> = [decl("container-type", t)]
+            if c.modifier is .Some(m) { out.push(decl("container-name", m.text)) }
+            .Some(out)
+        }
+        _ => .None,
+    }
+}
+
+/// The line height in `text-sm/6`.
+priv fn Design.line_height(d: Design, m: Modifier) -> Option<str> {
+    if m.arbitrary { return .Some(m.text.clone()) }
+    if d.theme.resolve(.Some(m.text.clone()), "--leading") is .Some(v) { return .Some(v) }
+    if is_quarter(m.text) {
+        if d.theme.resolve(.None, "--spacing").is_none() { return .None }
+        return .Some("--spacing(${m.text})")
+    }
+    if m.text == "none" { .Some("1") } else { .None }
+}
+
+priv fn Design.text(d: Design, a: Arg, modifier: Option<Modifier>) -> Option<Vec<Node>> {
+    let v = a.text.clone()
+    if v.is_empty() { return .None }
+    let size: Option<str> = .None
+    if a.arbitrary {
+        let kind = if a.hint.is_empty() { guess_type(v, "color,length,percentage,absolute-size,relative-size") } else { a.hint.clone() }
+        if !listed("size,length,percentage,absolute-size,relative-size", kind) {
+            let .Some(color) = d.as_color(v, modifier) else { return .None }
+            return one("color", color)
+        }
+        size = .Some(v.clone())
+    } else {
+        if d.theme_color(a, modifier, "--text-color,--color") is .Some(color) { return one("color", color) }
+        size = d.theme.resolve(.Some(v.clone()), "--text")
+    }
+    let .Some(s) = size else { return .None }
+    let out: Vec<Node> = [decl("font-size", s)]
+    if modifier is .Some(m) {
+        let .Some(h) = d.line_height(m) else { return .None }
+        out.push(decl("line-height", h))
+    } else if !a.arbitrary {
+        for p in [("line-height", "--tw-leading"), ("letter-spacing", "--tw-tracking"), ("font-weight", "--tw-font-weight")] {
+            if d.theme.nested(v, "--text", "--${p.0}") is .Some(x) { out.push(decl(p.0, "var(${p.1}, $x)")) }
+        }
+    }
+    .Some(out)
+}

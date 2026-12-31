@@ -1,0 +1,250 @@
+/// The stylesheet tree with its parser and printer.
+namespace veinwind
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Decl, Rule, At, Comment,
+    /// Moves its children to the top level of the stylesheet.
+    AtRoot,
+    /// Theme variables, printed only when something uses them. `Var` is one of them.
+    Theme, Var,
+    /// Read for its definitions, never printed.
+    Reference,
+}
+
+/// `name` is the property, selector or at-rule name, `text` the value or at-rule parameters.
+pub struct Node {
+    pub kind: Kind
+    pub name: str
+    pub text: str = ""
+    pub important: bool = false
+    pub nodes: Vec<Node> = []
+}
+
+pub struct BadCss { pub why: str }
+
+pub fn decl(name: str, text: str) -> Node { Node { kind: .Decl, name: name.clone(), text: text.clone() } }
+
+/// A style rule, or an at-rule when the prelude starts with `@`.
+pub fn rule(prelude: str, move nodes: Vec<Node>) -> Node {
+    if !prelude.starts_with("@") { return Node { kind: .Rule, name: prelude.clone(), nodes } }
+    if prelude == "@at-root" { return Node { kind: .AtRoot, name: "", nodes } }
+    for i in 1..prelude.len() {
+        let c = prelude.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '(' || c == '"' || c == '\'' {
+            return Node { kind: .At, name: cut(prelude, 0, i), text: std.text.trim(cut(prelude, i, prelude.len())), nodes }
+        }
+    }
+    Node { kind: .At, name: prelude.clone(), nodes }
+}
+
+/// Reads the compact form used in data.blood: "prop:value`", "prelude^ ... |".
+pub fn template(s: str) -> Vec<Node> {
+    let at: u64 = 0
+    template_from(s, mut at)
+}
+
+priv fn template_from(s: str, mut at: u64) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let start = at
+    while at < s.len() {
+        let c = s.byte(at)
+        if c == '`' {
+            let d = cut(s, start, at)
+            let colon = d.find(":") ?? d.len()
+            out.push(Node { kind: .Decl, name: cut(d, 0, colon), text: if colon < d.len() { cut(d, colon + 1, d.len()) } else { "" } })
+            at += 1
+            start = at
+        } else if c == '^' {
+            let head = cut(s, start, at)
+            at += 1
+            out.push(rule(head, template_from(s, mut at)))
+            start = at
+        } else if c == '|' {
+            at += 1
+            return out
+        } else {
+            at += 1
+        }
+    }
+    out
+}
+
+struct Open { prelude: str, nodes: Vec<Node> }
+
+pub fn parse_css(s: str) -> Vec<Node> fails { BadCss } {
+    let stack: Vec<Open> = []
+    let top: Vec<Node> = []
+    let licenses: Vec<Node> = []
+    let buf = std.bytes.Bytes.new()
+    let parens: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            buf.push_byte(c)
+            if i + 1 < s.len() { buf.push_byte(s.byte(i + 1)) }
+            i += 2
+        } else if c == '/' && i + 1 < s.len() && s.byte(i + 1) == '*' {
+            let end = (s.find_from("*/", i + 2) catch { _ => s.len() })
+            if i + 2 < s.len() && s.byte(i + 2) == '!' {
+                licenses.push(Node { kind: .Comment, name: "", text: cut(s, i + 2, end) })
+            }
+            i = std.num.min(end + 2, s.len())
+        } else if c == '"' || c == '\'' {
+            let end = skip_string(s, i)
+            buf.push_str(cut(s, i, end))
+            i = end
+        } else if is_space(c) {
+            // runs collapse to one space, a comment in between starts a new run
+            let more = i + 1 < s.len() && is_space(s.byte(i + 1))
+            if !more && buf.len() > 0 && !(c == '\n' && buf.view_of()[buf.len() - 1] == ' ') { buf.push_byte(' ') }
+            i += 1
+        } else if c == '-' && buf.len() == 0 && i + 1 < s.len() && s.byte(i + 1) == '-' {
+            let end = custom_property_end(s, i)
+            let d = cut(s, i, end)
+            top.push(parse_decl(d)?)
+            i = if end < s.len() && s.byte(end) == ';' { end + 1 } else { end }
+        } else if c == ';' && parens == 0 {
+            finish(mut buf, mut top)?
+            i += 1
+        } else if c == '{' && parens == 0 {
+            stack.push(Open { prelude: std.text.trim(text_of(buf)), nodes: std.mem.take(mut top) })
+            buf.clear()
+            i += 1
+        } else if c == '}' && parens == 0 {
+            finish(mut buf, mut top)?
+            let o = stack.pop() catch { _ => fail BadCss { why: "Missing opening {" } }
+            let inner = std.mem.replace(mut top, o.nodes.clone())
+            top.push(rule(o.prelude, inner))
+            i += 1
+        } else {
+            if c == '(' { parens += 1 }
+            if c == ')' {
+                if parens == 0 { fail BadCss { why: "Missing opening (" } }
+                parens -= 1
+            }
+            buf.push_byte(c)
+            i += 1
+        }
+    }
+    finish(mut buf, mut top)?
+    if stack.len() > 0 { fail BadCss { why: "Missing closing } at ${stack[stack.len() - 1].prelude}" } }
+    licenses.append_cloned(top)
+    licenses
+}
+
+/// Custom properties may hold almost anything, so only a balanced `;` or `}` ends them.
+priv fn custom_property_end(s: str, from: u64) -> u64 {
+    let depth: u64 = 0
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '"' || c == '\'' {
+            i = skip_string(s, i)
+            continue
+        }
+        if depth == 0 && (c == ';' || c == '}') { return i }
+        if c == '(' || c == '[' || c == '{' { depth += 1 }
+        if (c == ')' || c == ']' || c == '}') && depth > 0 { depth -= 1 }
+        i += 1
+    }
+    s.len()
+}
+
+priv fn finish(mut buf: std.bytes.Bytes, mut top: Vec<Node>) fails { BadCss } {
+    let t = std.text.trim(text_of(buf))
+    buf.clear()
+    if t.is_empty() { return }
+    top.push(if t.starts_with("@") { rule(t, []) } else { parse_decl(t)? })
+}
+
+priv fn parse_decl(d: str) -> Node fails { BadCss } {
+    let colon = d.find(":") catch { _ => fail BadCss { why: "Invalid declaration: `${std.text.trim(d)}`" } }
+    let value = std.text.trim(cut(d, colon + 1, d.len()))
+    let important = value.ends_with("!important")
+    if important { value = std.text.trim(cut(value, 0, value.len() - 10)) }
+    Node { kind: .Decl, name: std.text.trim(cut(d, 0, colon)), text: value, important }
+}
+
+pub fn print_css(nodes: Vec<Node>, minify: bool) -> str {
+    let out = ""
+    if minify { print_small(mut out, nodes) } else { print_nodes(mut out, nodes, 0) }
+    out
+}
+
+priv fn print_nodes(mut out: str, nodes: Vec<Node>, depth: u64) {
+    let pad = std.text.repeat("  ", depth)
+    for n in nodes {
+        out.push(pad)
+        match n.kind {
+            .Decl => {
+                out.push(n.name)
+                out.push(": ")
+                out.push(n.text)
+                out.push(if n.important { " !important;\n" } else { ";\n" })
+            }
+            .Comment => {
+                out.push("/*")
+                out.push(n.text)
+                out.push("*/\n")
+            }
+            _ => {
+                out.push(n.name)
+                if n.kind == .At && n.nodes.is_empty() {
+                    out.push(" ")
+                    out.push(n.text)
+                    out.push(";\n")
+                    continue
+                }
+                if !n.text.is_empty() {
+                    out.push(" ")
+                    out.push(n.text)
+                }
+                out.push(" {\n")
+                print_nodes(mut out, n.nodes, depth + 1)
+                out.push(pad)
+                out.push("}\n")
+            }
+        }
+    }
+}
+
+/// Drops the whitespace between tokens. Values keep theirs, so nothing changes meaning.
+priv fn print_small(mut out: str, nodes: Vec<Node>) {
+    for i in 0..nodes.len() {
+        let n = nodes[i].clone()
+        match n.kind {
+            .Decl => {
+                out.push(n.name)
+                out.push(":")
+                out.push(if n.text.is_empty() { " " } else { n.text })
+                if n.important { out.push("!important") }
+                if i + 1 < nodes.len() { out.push(";") }
+            }
+            .Comment => {
+                out.push("/*")
+                out.push(n.text)
+                out.push("*/")
+            }
+            _ => {
+                out.push(n.name)
+                if !n.text.is_empty() {
+                    out.push(" ")
+                    out.push(n.text)
+                }
+                if n.kind == .At && n.nodes.is_empty() {
+                    out.push(";")
+                } else {
+                    out.push("{")
+                    print_small(mut out, n.nodes)
+                    out.push("}")
+                }
+            }
+        }
+    }
+}
