@@ -33,4 +33,6 @@ All built-in utilities and variants, arbitrary values, `@theme` (with `inline`, 
 
 `tests/golden` holds output of the original. `blood test` compares against it byte for byte, apart from the banner line.
 
+Notes on the architecture, the decisions behind it and how to move to a new Tailwind version are in [.okf](.okf/index.md), in the [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf).
+
 Blood itself is pre-alpha, so a new compiler version may well break this.
