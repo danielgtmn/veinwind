@@ -36,3 +36,7 @@ All built-in utilities and variants, arbitrary values, `@theme` (with `inline`, 
 Notes on the architecture, the decisions behind it and how to move to a new Tailwind version are in [.okf](.okf/index.md), in the [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf).
 
 Blood itself is pre-alpha, so a new compiler version may well break this.
+
+## License
+
+[MIT](LICENSE). veinwind is a port of [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) and contains parts of it, so the copyright notice of Tailwind Labs stays in place.
