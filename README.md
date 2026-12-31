@@ -2,7 +2,10 @@
 
 Tailwind CSS 4.3.5 as one native binary without Node, written in [Blood](https://github.com/anomalyco/blood). Veins carry blood, and leaves have them too.
 
-A community experiment for Tailwind CSS, not affiliated with or endorsed by Tailwind Labs.
+> [!NOTE]
+> This is just a test project. It was built on New Year's Eve 2026 to see how far a very young language gets with something real. Don't use it in production, and don't expect support, releases or a roadmap. If you want Tailwind, use [the real one](https://tailwindcss.com).
+
+By the way, this has nothing to do with Tailwind Labs. They didn't make it and don't endorse it.
 
 ```sh
 blood build veinwind.main -o veinwind
@@ -30,4 +33,4 @@ All built-in utilities and variants, arbitrary values, `@theme` (with `inline`, 
 
 `tests/golden` holds output of the original. `blood test` compares against it byte for byte, apart from the banner line.
 
-Blood is pre-alpha, so treat this as an experiment.
+Blood itself is pre-alpha, so a new compiler version may well break this.
